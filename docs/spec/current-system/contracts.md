@@ -130,6 +130,14 @@ Every path below is relative to `/api/v1`.
 | CSV Import | `POST /portfolios/{portfolioId}/imports` | Body is the CSV file, `Content-Type: text/csv`. Stages it and returns the batch (`201`); nothing enters the ledger. `400` rejects the whole file (empty or no data rows, over 1,048,576 bytes or 5,000 data rows, missing/unknown/duplicate header, invalid UTF-8, unterminated quote); `404` for an unknown portfolio; `415` for another content type. |
 | CSV Import | `GET /portfolios/{portfolioId}/imports/{batchId}` | Returns the staged or accepted batch; `404` for an unknown portfolio or batch. |
 | CSV Import | `POST /portfolios/{portfolioId}/imports/{batchId}/accept` | Inserts the `VALID` rows as `source=CSV` events in trade-date then row-number order and returns the batch with final row statuses (`200`); accepting an accepted batch returns it unchanged. `404` for an unknown portfolio or batch. Response fields (all three routes): `batchId`, `portfolioId`, `status` (`STAGED`, `ACCEPTED`), `fileSha256`, `createdAt`, `acceptedAt` (`null` until accepted), `counts` (`valid`, `invalid`, `duplicate`, `accepted`, `rejected`) and `rows[]` (`rowNumber`, `status`, `message`, `originLocator`, `transactionId`). Row `status` is `VALID`, `INVALID`, `DUPLICATE` (locator already in the ledger, voided events included), `ACCEPTED` or `REJECTED` (refused by the ledger, for example a sell above the holding). Absent values are JSON `null`. |
+| Portfolio analytics | `GET /portfolios/overview?market=&pinned=&riskLevel=&limit=&offset=` | Cards for the default user's portfolios plus an aggregate; see "Portfolio analytics (additive, 2026-10-30)". `market` is `ALL` (default), `BIST` or `US`; `riskLevel` is `LOW`, `MEDIUM` or `HIGH`; `limit` 1..200 (default 50); `offset` >= 0 (default 0). Invalid values answer `400`. Fixture `redesign-portfolio-overview.json` |
+| Portfolio analytics | `PUT /portfolios/{portfolioId}/pin` | Body `{"pinned": true\|false}` (required, `400` when missing). Idempotent; returns `{portfolioId, pinned}`; `404` for an unknown portfolio. Fixture `redesign-portfolio-pin.json` |
+| Portfolio analytics | `GET /portfolios/{portfolioId}/summary` | Value, day change, unrealized and realized-YTD P&L; `cash` always `null`. `404` for an unknown portfolio. Fixture `redesign-portfolio-summary.json` |
+| Portfolio analytics | `GET /portfolios/{portfolioId}/allocation?by=` | Slices by `HOLDING` or `SECTOR`; `by` is required (`400` when missing or invalid). Fixture `redesign-portfolio-allocation.json` |
+| Portfolio analytics | `GET /portfolios/{portfolioId}/gains` | Winners/losers count, net unrealized P&L and per-symbol P&L. Fixture `redesign-portfolio-gains.json` |
+| Portfolio analytics | `GET /portfolios/{portfolioId}/monthly-returns?months=` | Time-weighted monthly returns; `months` 1..60 (default 12), else `400`. Fixture `redesign-portfolio-monthly-returns.json` |
+| Portfolio analytics | `GET /portfolios/{portfolioId}/holdings/analysis?sort=` | Per-holding weight, window returns and P&L; `sort` is `WEIGHT` (default), `DAY_CHANGE` or `PNL`. Fixture `redesign-portfolio-holdings-analysis.json` |
+| Portfolio analytics | `GET /portfolios/{portfolioId}/composition-history?months=&top=` | Weekly-sampled position values; `months` 1..36 (default 6), `top` 1..10 (default 5), else `400`. Fixture `redesign-portfolio-composition-history.json` |
 
 ### CSV import schema v1
 
@@ -347,6 +355,101 @@ or a cache entry written before this field). Mapping and precedence are in
 `docs/product/decisions/2026-10-26-section-status-smart-report.md`.
 The Stock Detail smart-report UI renders it as a per-component status pill and reason, a "Durum bilinmiyor" note when it is absent or `null`, and an incomplete-evidence note when the overall status is not `OK` (see `architecture.md`).
 
+### Portfolio analytics (additive, 2026-10-30)
+
+Redesign slice S1 adds the eight routes listed under "Portfolio analytics" above
+(`PortfolioAnalyticsController`, user `default`). Nothing existing changed. The
+requirement source is `docs/spec/proposed/ui-redesign-v2.md`; the choices the
+requirements left open are in
+`docs/product/decisions/2026-10-30-redesign-s1-portfolio-analytics.md`. Semantics
+(valuation, currency rule, sleeve returns) are in `domain-and-data.md`.
+
+Envelope (every response, including `UNAVAILABLE` and `EMPTY`; HTTP `200`):
+
+| Field | Meaning |
+|---|---|
+| `status` | `AVAILABLE`, `PARTIAL`, `EMPTY` or `UNAVAILABLE` |
+| `asOf` | ISO-8601 UTC instant: the observation time of the newest close used, else the request time |
+| `currency` | The portfolio `baseCurrency`; `null` only on the overview when its portfolios use different base currencies (or none match) |
+| `notes` | Array of strings, possibly empty; the reason for every `null`, gap or exclusion |
+
+Wire rules:
+
+- Fractions are ratios (`0.25` = 25 %), rounded to 6 decimals; money is rounded to
+  4 decimals, `HALF_UP`; both are JSON numbers. The one exception is
+  `weightDelta1M`, in percentage points (`2.5` = 2.5 pp), rounded to 4 decimals.
+- Missing evidence is `null` (or an empty list) with a status and a note; it is
+  never `0`, a cost-based value or an estimate.
+- `PortfolioCard.market` and `aggregate.criticalRiskCount` are omitted from the JSON
+  (not `null`) because the frontend schema marks them optional but not nullable.
+  `market` is omitted until instrument identity has a source (OQ-2);
+  `criticalRiskCount` until slice S2.
+- `400` (standard error body): `limit`/`offset`/`months`/`top` out of range, missing
+  or unknown `by`, unknown `market`/`riskLevel`/`sort` value, missing `pinned`.
+  `404`: unknown `portfolioId` (standard error body, message `Portfolio not found: <id>`).
+
+Per route (fields beyond the envelope):
+
+| Route | Fields |
+|---|---|
+| overview | `total` (matching portfolios before paging), `items[]` (`portfolioId`, `name`, `pinned`, `positionCount`, `value`, `dayChange`, `dayChangePct`, `returnPct`, `riskScore`, `riskLevel`, `pricingComplete`; `market` omitted), `aggregate` (`portfolioCount`, `value`, `dayChange`, `dayChangePct`; `criticalRiskCount` omitted) |
+| pin | `portfolioId`, `pinned` |
+| summary | `portfolioId`, `value`, `cash` (always `null`), `dayChange`, `dayChangePct`, `unrealizedPnl`, `unrealizedPnlPct`, `realizedPnlYtd`, `pricingComplete`, `unpricedSymbols[]` |
+| allocation | `total`, `limitWeight` (`0.45` for `SECTOR`, `0.25` for `HOLDING`), `slices[]` (`key`, `label`, `value`, `weight`) |
+| gains | `winners`, `losers`, `net`, `items[]` (`symbol`, `pnl`, `pnlPct`) |
+| monthly-returns | `positiveMonths`, `best`/`worst` (`{month, value}` or `null`), `items[]` (`month` as `yyyy-MM`, `returnPct`) |
+| holdings/analysis | `cashWeight` (always `null`), `items[]` (`symbol`, `name`, `sector`, `quantity`, `avgCost`, `price`, `value`, `weight`, `weightDelta1M`, `return1D`, `return1W`, `return1M`, `pnl`, `pnlPct`) |
+| composition-history | `dates[]` (`yyyy-MM-dd`), `series[]` (`key`, `values[]` aligned to `dates`; `null` where held but unpriced) |
+
+Overview behavior:
+
+- Order: pinned portfolios first, then `portfolioId` ascending. `pinned=true` keeps
+  pinned portfolios only. `total` counts matching portfolios before `limit`/`offset`;
+  `aggregate` covers all matching portfolios, not just the page.
+- `market=BIST` or `US` answers `status` `UNAVAILABLE`, `items: []`, `total: 0`, note
+  `market scope needs instrument identity, which has no source yet (OQ-2)`. The
+  backend never guesses a market from a symbol suffix.
+- `riskLevel` given answers `UNAVAILABLE`, `items: []`, `total: 0`, note
+  `risk levels arrive with slice S2`. `riskScore` and `riskLevel` on cards are
+  always `null` until S2 (UI2-Q6 stays open).
+- No matching portfolios: `EMPTY`. Otherwise the status is the worst card status
+  (`UNAVAILABLE` > `PARTIAL` > `AVAILABLE`); an `EMPTY` card counts as `AVAILABLE`.
+- Mixed base currencies: `currency` is `null`, `aggregate.value`, `dayChange` and
+  `dayChangePct` are `null`, note
+  `portfolios use different base currencies; no FX conversion`.
+- `aggregate.value`/`dayChange` sum the portfolios that hold something; a portfolio
+  with no holdings contributes 0 while its card values stay `null`. Any non-empty
+  portfolio with a `null` value makes the aggregate value `null`.
+- A card's `pricingComplete` is true when its snapshot status is `AVAILABLE` or `EMPTY`.
+
+Other behavior:
+
+- Status of summary, allocation, gains, holdings/analysis and a card: no open
+  holdings `EMPTY`, all priced `AVAILABLE`, some priced `PARTIAL`, none `UNAVAILABLE`.
+  Totals are `null` unless every holding is priced; every `weight` is `null` when
+  its total is `null`; per-item values of priced holdings are still returned.
+- Notes written by the backend: `<SYMBOL>: no price history`,
+  `<SYMBOL>: currency <CCY> differs from base <BASE>; no FX conversion`,
+  `cash is not modelled by the ledger` (summary, allocation, holdings/analysis; the
+  gains response omits it), `weightDelta1M unavailable: <SYMBOL> not priced one month ago`,
+  `<SYMBOL>: no close on or before <yyyy-MM-dd>`,
+  `return undefined on <yyyy-MM-dd>: non-positive base` (at most three),
+  `history range capped at 5y` (monthly-returns when `months + 1` exceeds 60).
+- No `CASH` slice is ever emitted. Sector slices use key `UNCLASSIFIED`, label
+  `Sınıflandırılmamış`, for holdings without a sector; `HOLDING` slices use the
+  symbol as key and label. Slices sort by value descending, `null` last, ties by key.
+- gains `items` sort by `pnl` descending, `null` last, ties by symbol.
+  holdings/analysis sorts by the chosen key descending (`WEIGHT` = `weight`,
+  `DAY_CHANGE` = `return1D`, `PNL` = `pnl`), `null` last, then by value descending,
+  then symbol.
+- Prices come from `PriceRefreshService.getFreshHistory` (daily); a symbol whose
+  fetch throws is treated as having no price history. No provider is called by the
+  controller.
+- monthly-returns status: no active transactions or nothing ever bought `EMPTY`; all
+  months non-null `AVAILABLE`; some `PARTIAL`; none `UNAVAILABLE`. composition-history
+  status: nothing held in the window `EMPTY`; no `null` `AVAILABLE`; some `PARTIAL`;
+  every value `null` or no close at all `UNAVAILABLE`.
+
 ### Shared contract fixtures
 
 `docs/contracts/fixtures/` holds representative Spring response bodies that both
@@ -355,7 +458,8 @@ response has the same field-path set as the fixture; frontend Vitest parses each
 fixture with a strict schema mirroring the types exported through
 `frontend/src/api/client.ts`. Fixture values
 are test data, not market data. Covered today: portfolio summary, performance,
-enriched positions, the smart report, and the backend error body.
+enriched positions, the smart report, the backend error body, and the eight
+`redesign-portfolio-*.json` portfolio-analytics responses.
 
 ### Partial research
 

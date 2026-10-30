@@ -201,6 +201,85 @@ ports with in-memory state.
 - Journal records may link to a portfolio/transaction, but journal decision
   history is not implicitly deleted when a position is sold.
 
+### Portfolio analytics (redesign S1, 2026-10-30)
+
+`PortfolioAnalyticsService` loads inputs through ports; `PortfolioAnalyticsCalculator`
+and `PortfolioReturnSeries` hold the pure math. Both are registered in
+`DomainConfig`. Wire shapes are in `contracts.md`; the choices the requirements left
+open are in `docs/product/decisions/2026-10-30-redesign-s1-portfolio-analytics.md`.
+
+- **Prices.** For each symbol the service reads daily closes through
+  `PriceRefreshService.getFreshHistory(symbol, "1d", range)`, one fetch per symbol
+  and range per request. `price` is the last close, `previousClose` the one before
+  it, `priceDate` its date; an intraday quote is never used. A thrown exception is an
+  empty series. Snapshot endpoints use `3mo`; history endpoints use the smallest of
+  `3mo`, `6mo`, `1y`, `2y`, `5y` covering `months + 1` months (capped at `5y`).
+- **No FX.** A holding is priced only when its series is non-empty and its ledger
+  currency equals the portfolio `baseCurrency` (case-insensitive). The price history
+  carries no currency, so the ledger currency of the holding (for history
+  endpoints, of the symbol's first BUY/SELL/DIVIDEND transaction) is compared.
+  Otherwise the holding is unpriced and a note says why.
+- **Cash is not modelled.** The ledger has no cash balance, so `cash` and
+  `cashWeight` are always `null` and no `CASH` slice exists.
+- **Totals.** `value`, `dayChange`, `dayChangePct`, `unrealizedPnl` and
+  `unrealizedPnlPct` are `null` unless every open holding is priced; `dayChange` is
+  also `null` when any holding lacks a previous close. Row values are rounded to
+  4 decimals first and totals are sums of the rounded rows, so rows reconcile with
+  the total.
+- **Figures.** `value = quantity x price`; `dayChange = sum(quantity x (price -
+  previousClose))`; `dayChangePct = dayChange / (value - dayChange)`;
+  `pnl = value - costBasis` and `pnlPct = pnl / costBasis` (`null` when the base is 0);
+  `unrealizedPnlPct = unrealizedPnl / sum(costBasis)`; `weight = value / total`.
+- **Realized P&L YTD.** All-time `realizedPnl` of the ledger positions (average-cost
+  rule, active transactions only) minus the same figure over transactions with
+  `tradeDate` before 1 January of the current UTC year.
+- **Window returns.** `return1D/1W/1M = price / reference - 1` with reference
+  `previousClose`, the floor close on or before `priceDate - 7 days`, or on or before
+  `priceDate - 1 month`; `null` without a reference.
+- **weightDelta1M** (percentage points) = `(weight now - weight one month ago) x 100`.
+  The earlier weight uses the holdings the ledger had on `priceDate - 1 month` valued
+  at floor closes. It is `null` when the total is unavailable now, when any holding
+  at that date has no usable price or is in another currency (note
+  `weightDelta1M unavailable: <SYMBOL> not priced one month ago`), or when nothing was
+  held then. A symbol not held then has weight 0.
+- **Daily valuation series.** Dates are the union of close dates of every symbol ever
+  bought, up to the last of them, plus all trade dates. `V(d) = sum(held quantity(d) x
+  floor close(d))` with carry-forward; held quantity comes from
+  `calculateHoldingsByDate`. `V(d)` is `null` when any held symbol is unpriced.
+  The "last available close date" is the newest close among symbols the portfolio
+  ever bought.
+- **Sleeve time-weighted return.** Per day, in base currency (`fxRateToBase`):
+  inflows `I = sum BUY (quantity x price + fee) + sum FEE fee`; outflows
+  `O = sum SELL (quantity x price - fee) + sum DIVIDEND price`. Inflows are applied at
+  the start of the day, outflows at the end:
+  `r = (V(d) + O - V(d-1) - I) / (V(d-1) + I)`, with `V(d-1) = 0` before the first
+  holding. `r` is `null` when `V(d)` or `V(d-1)` is `null` or the denominator is not
+  positive. Outflows are not applied at the start because a full liquidation would
+  divide by about zero. `TRANSFER_IN`, `TRANSFER_OUT` and `MANUAL_VALUATION` carry no
+  flow. A day with no holdings before or after (for example a dividend after a full
+  liquidation) is skipped.
+- **Monthly returns.** The window is the `months` calendar months ending with the
+  month of the last available close (the current month is partial). A month's return
+  is the product of `(1 + r)` over its days minus 1, rounded to 6 decimals; it is
+  `null` when any daily `r` in it is `null` or nothing was held. `positiveMonths`
+  counts non-null values above 0; `best` and `worst` are the maximum and minimum
+  non-null months. With no close at all the window anchors on the request month and
+  every month is `null`.
+- **Composition history.** Sample dates are the last available close date of each ISO
+  week within `months` months before the last close. The `top` currently held symbols
+  by latest value (descending, ties by symbol) get their own series; every other
+  symbol held at any sample date is summed into `OTHERS` (emitted only when such
+  symbols exist; the sum is unrounded and rounded once). Per date: not held `0`;
+  held and priced `quantity x floor close`; held and unpriced `null`; `OTHERS` is
+  `null` when any member is `null`.
+- **Sector and name** come from `AssetMetadataPort.fetchMetadata`; a thrown exception
+  or empty result leaves them `null`, and the holding falls in the `UNCLASSIFIED`
+  bucket.
+- **Pin state** lives behind `PortfolioPinPort` (adapter `PortfolioPinRepositoryAdapter`)
+  and the `portfolios.pinned` column (`V13`); the `Portfolio` record and the existing
+  portfolio endpoints are unchanged. Setting the state is idempotent and answers
+  not-found for a portfolio that is not the default user's.
+
 ### Journal and watchlists
 
 - Journal trades persist through `JournalTradePort`; controllers do not keep
@@ -305,6 +384,7 @@ Applied migrations are immutable.
 | `V10__void_portfolio_transactions.sql` | Adds nullable `portfolio_transactions.voided_at`; inverse is dropping the column |
 | `V11__portfolio_states.sql` | `portfolio_states`, `portfolio_state_events`, `portfolio_state_valuations`: append-only Portfolio States with unique `(portfolio_id, version)`; the event table has no foreign key to transactions; inverse is dropping the three tables |
 | `V12__portfolio_csv_imports.sql` | `portfolio_csv_imports` and `portfolio_csv_import_rows`: CSV import staging with parsed values as columns; both cascade with the portfolio; inverse is dropping the two tables |
+| `V13__portfolio_pin.sql` | Adds `portfolios.pinned BOOLEAN NOT NULL DEFAULT FALSE`; read and written through `PortfolioPinPort`; inverse is dropping the column |
 
 `price_history` is the canonical singular table name used by both migration and
 entity mapping.
