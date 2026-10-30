@@ -91,8 +91,9 @@ public class DomainConfig {
     @Bean
     public PriceRefreshService priceRefreshService(
             PriceRepositoryPort priceRepositoryPort,
-            FinancialDataPort financialDataPort) {
-        return new PriceRefreshService(priceRepositoryPort, financialDataPort);
+            FinancialDataPort financialDataPort,
+            Clock clock) {
+        return new PriceRefreshService(priceRepositoryPort, financialDataPort, clock);
     }
 
     @Bean
