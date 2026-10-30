@@ -1,0 +1,28 @@
+{
+  "status": "AVAILABLE",
+  "asOf": "2026-10-17T10:00:00Z",
+  "currency": "TRY",
+  "notes": ["cash is not modelled by the ledger"],
+  "total": 1,
+  "items": [
+    {
+      "portfolioId": 1,
+      "name": "Main",
+      "pinned": true,
+      "positionCount": 2,
+      "value": 1500.5,
+      "dayChange": 20.25,
+      "dayChangePct": 0.013681,
+      "returnPct": 0.1,
+      "riskScore": null,
+      "riskLevel": null,
+      "pricingComplete": true
+    }
+  ],
+  "aggregate": {
+    "portfolioCount": 1,
+    "value": 1500.5,
+    "dayChange": 20.25,
+    "dayChangePct": 0.013681
+  }
+}

@@ -1,0 +1,16 @@
+{
+  "status": "AVAILABLE",
+  "asOf": "2026-10-17T10:00:00Z",
+  "currency": "TRY",
+  "notes": ["cash is not modelled by the ledger"],
+  "portfolioId": 1,
+  "value": 1500.5,
+  "cash": null,
+  "dayChange": 20.25,
+  "dayChangePct": 0.013681,
+  "unrealizedPnl": 150.5,
+  "unrealizedPnlPct": 0.1115,
+  "realizedPnlYtd": 12.5,
+  "pricingComplete": true,
+  "unpricedSymbols": ["XYZ"]
+}
