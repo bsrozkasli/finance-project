@@ -9,6 +9,7 @@ public record ValuedHolding(
         String symbol,
         PortfolioAssetType assetType,
         BigDecimal quantity,
+        BigDecimal avgCost,
         BigDecimal costBasis,
         String currency,
         PriceSeries series,

@@ -11,9 +11,11 @@ public record GainsResult(
         List<String> notes,
         int winners,
         int losers,
-        BigDecimal net
+        BigDecimal net,
+        List<GainItem> items
 ) {
     public GainsResult {
         notes = List.copyOf(notes);
+        items = List.copyOf(items);
     }
 }

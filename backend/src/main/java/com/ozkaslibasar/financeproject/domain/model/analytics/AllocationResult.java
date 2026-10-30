@@ -9,6 +9,7 @@ public record AllocationResult(
         Instant asOf,
         String currency,
         List<String> notes,
+        BigDecimal total,
         BigDecimal limitWeight,
         List<AllocationSlice> slices
 ) {

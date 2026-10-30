@@ -8,6 +8,7 @@ public record HoldingAnalysis(
         String name,
         String sector,
         BigDecimal quantity,
+        BigDecimal avgCost,
         BigDecimal price,
         BigDecimal value,
         BigDecimal weight,

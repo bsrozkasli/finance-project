@@ -49,7 +49,9 @@ class PortfolioAnalyticsCalculatorSnapshotTest {
     }
 
     private static PortfolioHolding holding(String symbol, String qty, String cost, String ccy) {
-        return new PortfolioHolding(1L, symbol, PortfolioAssetType.US_STOCK, bd(qty), BigDecimal.ZERO, bd(cost),
+        BigDecimal avg = bd(qty).signum() > 0
+                ? bd(cost).divide(bd(qty), 4, java.math.RoundingMode.HALF_UP) : BigDecimal.ZERO;
+        return new PortfolioHolding(1L, symbol, PortfolioAssetType.US_STOCK, bd(qty), avg, bd(cost),
                 BigDecimal.ZERO, ccy);
     }
 
@@ -287,7 +289,7 @@ class PortfolioAnalyticsCalculatorSnapshotTest {
         List<PortfolioHolding> monthAgo = List.of(holding("AAPL", "10", "1000", "USD"),
                 holding("MSFT", "10", "2000", "USD"));
 
-        HoldingsAnalysisResult r = calculator.holdingsAnalysis(s, monthAgo,
+        HoldingsAnalysisResult r = calculator.holdingsAnalysis(s, monthAgo, Map.of(),
                 Map.of("AAPL", new AssetInfo("Apple", "Tech")), HoldingsSort.WEIGHT);
 
         assertThat(r.status()).isEqualTo(AnalyticsStatus.AVAILABLE);
@@ -316,7 +318,7 @@ class PortfolioAnalyticsCalculatorSnapshotTest {
         PortfolioSnapshot s = twoHoldingSnapshot();
         List<PortfolioHolding> monthAgo = List.of(holding("MSFT", "5", "1000", "USD"));
 
-        HoldingsAnalysisResult r = calculator.holdingsAnalysis(s, monthAgo, Map.of(), HoldingsSort.WEIGHT);
+        HoldingsAnalysisResult r = calculator.holdingsAnalysis(s, monthAgo, Map.of(), Map.of(), HoldingsSort.WEIGHT);
 
         // then: MSFT is 100 %; now: AAPL 0.568966, MSFT 0.431034
         assertNum(r.items().get(0).weightDelta1M(), "56.8966");
@@ -324,15 +326,103 @@ class PortfolioAnalyticsCalculatorSnapshotTest {
     }
 
     @Test
-    void weightDeltaIsNullWhenAHoldingIsUnpricedThenOrNothingWasHeld() {
+    void weightDeltaUsesSuppliedSeriesForSymbolSoldSince() {
         PortfolioSnapshot s = twoHoldingSnapshot();
+        List<PortfolioHolding> monthAgo = List.of(holding("AAPL", "10", "1000", "USD"),
+                holding("GONE", "10", "900", "USD"));
+        Map<String, PriceSeries> gone = Map.of("GONE", series("GONE", OBSERVED, D0929, "100"));
 
-        HoldingsAnalysisResult soldSince = calculator.holdingsAnalysis(s,
-                List.of(holding("GONE", "1", "10", "USD")), Map.of(), HoldingsSort.WEIGHT);
-        HoldingsAnalysisResult nothingThen = calculator.holdingsAnalysis(s, List.of(), Map.of(), HoldingsSort.WEIGHT);
+        HoldingsAnalysisResult r = calculator.holdingsAnalysis(s, monthAgo, gone, Map.of(), HoldingsSort.WEIGHT);
 
-        assertThat(soldSince.items()).allSatisfy(i -> assertThat(i.weightDelta1M()).isNull());
-        assertThat(nothingThen.items()).allSatisfy(i -> assertThat(i.weightDelta1M()).isNull());
+        // then: AAPL 10*100=1000, GONE 10*100=1000 -> 0.5 each; now AAPL 1320/2320, MSFT 1000/2320
+        assertNum(r.items().get(0).weightDelta1M(), "6.8966");
+        assertNum(r.items().get(1).weightDelta1M(), "43.1034");
+        assertThat(r.notes()).containsExactly("cash is not modelled by the ledger");
+    }
+
+    @Test
+    void weightDeltaIsNullWithNoteWhenASoldSinceSymbolHasNoSeries() {
+        PortfolioSnapshot s = twoHoldingSnapshot();
+        List<PortfolioHolding> monthAgo = List.of(holding("ZED", "1", "10", "USD"), holding("GONE", "1", "10", "USD"));
+
+        HoldingsAnalysisResult r = calculator.holdingsAnalysis(s, monthAgo, Map.of(), Map.of(), HoldingsSort.WEIGHT);
+
+        assertThat(r.items()).allSatisfy(i -> assertThat(i.weightDelta1M()).isNull());
+        assertThat(r.notes()).containsExactly("cash is not modelled by the ledger",
+                "weightDelta1M unavailable: GONE not priced one month ago");
+    }
+
+    @Test
+    void weightDeltaIsNullWithoutNoteWhenNothingWasHeldThen() {
+        HoldingsAnalysisResult r = calculator.holdingsAnalysis(twoHoldingSnapshot(), List.of(), Map.of(), Map.of(),
+                HoldingsSort.WEIGHT);
+
+        assertThat(r.items()).allSatisfy(i -> assertThat(i.weightDelta1M()).isNull());
+        assertThat(r.notes()).containsExactly("cash is not modelled by the ledger");
+    }
+
+    @Test
+    void holdingsAnalysisCarriesAvgCostAndCashNote() {
+        HoldingsAnalysisResult r = calculator.holdingsAnalysis(twoHoldingSnapshot(), List.of(), Map.of(), Map.of(),
+                HoldingsSort.WEIGHT);
+
+        assertNum(r.items().get(0).avgCost(), "100");
+        assertNum(r.items().get(1).avgCost(), "250");
+        assertThat(r.notes()).contains("cash is not modelled by the ledger");
+        assertNum(twoHoldingSnapshot().holdings().get(0).avgCost(), "100");
+    }
+
+    @Test
+    void gainsItemsListEveryHoldingSortedByPnlWithUnpricedLast() {
+        PortfolioSnapshot s = calculator.snapshot("USD",
+                List.of(holding("W", "1", "10", "USD"), holding("AAPL", "10", "1000", "USD"),
+                        holding("MSFT", "5", "1250", "USD")),
+                Map.of("AAPL", aapl(), "MSFT", msft()), NOW);
+
+        GainsResult g = calculator.gains(s);
+
+        assertThat(g.items()).extracting(i -> i.symbol()).containsExactly("AAPL", "MSFT", "W");
+        assertNum(g.items().get(0).pnl(), "320");
+        assertNum(g.items().get(0).pnlPct(), "0.32");
+        assertNum(g.items().get(1).pnl(), "-250");
+        assertThat(g.items().get(2).pnl()).isNull();
+        assertThat(g.items().get(2).pnlPct()).isNull();
+    }
+
+    @Test
+    void allocationCarriesTotal() {
+        assertNum(calculator.allocation(xyzSnapshot(), AllocationBy.HOLDING, Map.of()).total(), "310");
+        PortfolioSnapshot partial = calculator.snapshot("USD", List.of(holding("AAPL", "10", "1000", "USD"),
+                holding("W", "1", "1", "USD")), Map.of("AAPL", aapl()), NOW);
+        assertThat(calculator.allocation(partial, AllocationBy.HOLDING, Map.of()).total()).isNull();
+    }
+
+    @Test
+    void zeroQuantityHoldingsAreIgnored() {
+        PortfolioSnapshot onlyZero = calculator.snapshot("USD", List.of(holding("ZERO", "0", "0", "USD")), Map.of(), NOW);
+        PortfolioSnapshot mixed = calculator.snapshot("USD",
+                List.of(holding("ZERO", "0", "0", "USD"), holding("AAPL", "10", "1000", "USD")),
+                Map.of("AAPL", aapl()), NOW);
+
+        assertThat(onlyZero.status()).isEqualTo(AnalyticsStatus.EMPTY);
+        assertThat(onlyZero.holdings()).isEmpty();
+        assertThat(onlyZero.notes()).doesNotContain("ZERO: no price history");
+        assertThat(mixed.status()).isEqualTo(AnalyticsStatus.AVAILABLE);
+        assertThat(mixed.holdings()).hasSize(1);
+    }
+
+    @Test
+    void snapshotExposesPriceDateAndOneMonthAgo() {
+        PortfolioSnapshot s = calculator.snapshot("USD",
+                List.of(holding("AAPL", "10", "1000", "USD"), holding("W", "1", "1", "USD"),
+                        holding("OLD", "1", "1", "USD")),
+                Map.of("AAPL", aapl(), "OLD", series("OLD", OBSERVED, D1022, "5")), NOW);
+
+        assertThat(s.priceDate()).isEqualTo(D1029);
+        assertThat(calculator.oneMonthAgo(s)).isEqualTo(D0929);
+        PortfolioSnapshot none = calculator.snapshot("USD", List.of(holding("W", "1", "1", "USD")), Map.of(), NOW);
+        assertThat(none.priceDate()).isNull();
+        assertThat(calculator.oneMonthAgo(none)).isNull();
     }
 
     @Test
@@ -340,7 +430,7 @@ class PortfolioAnalyticsCalculatorSnapshotTest {
         PortfolioSnapshot s = calculator.snapshot("USD", List.of(holding("AAPL", "10", "1000", "USD")),
                 Map.of("AAPL", series("AAPL", OBSERVED, D1029, "132")), NOW);
 
-        HoldingAnalysis a = calculator.holdingsAnalysis(s, List.of(), Map.of(), HoldingsSort.WEIGHT).items().get(0);
+        HoldingAnalysis a = calculator.holdingsAnalysis(s, List.of(), Map.of(), Map.of(), HoldingsSort.WEIGHT).items().get(0);
 
         assertThat(a.return1D()).isNull();
         assertThat(a.return1W()).isNull();
@@ -352,25 +442,27 @@ class PortfolioAnalyticsCalculatorSnapshotTest {
     void holdingsAreSortedByWeightDayChangeAndPnl() {
         PortfolioSnapshot s = xyzSnapshot();
 
-        assertThat(symbols(calculator.holdingsAnalysis(s, List.of(), Map.of(), HoldingsSort.WEIGHT)))
+        assertThat(symbols(calculator.holdingsAnalysis(s, List.of(), Map.of(), Map.of(), HoldingsSort.WEIGHT)))
                 .containsExactly("Y", "Z", "X");
-        assertThat(symbols(calculator.holdingsAnalysis(s, List.of(), Map.of(), HoldingsSort.DAY_CHANGE)))
+        assertThat(symbols(calculator.holdingsAnalysis(s, List.of(), Map.of(), Map.of(), HoldingsSort.DAY_CHANGE)))
                 .containsExactly("X", "Y", "Z");
-        assertThat(symbols(calculator.holdingsAnalysis(s, List.of(), Map.of(), HoldingsSort.PNL)))
+        assertThat(symbols(calculator.holdingsAnalysis(s, List.of(), Map.of(), Map.of(), HoldingsSort.PNL)))
                 .containsExactly("Y", "X", "Z");
     }
 
     @Test
-    void unpricedHoldingsSortLast() {
+    void unpricedHoldingsSortLastAndWeightTiesFallBackToValue() {
         PortfolioSnapshot s = calculator.snapshot("USD",
                 List.of(holding("W", "1", "10", "USD"), holding("X", "1", "10", "USD"),
                         holding("Y", "10", "100", "USD")),
                 Map.of("X", series("X", OBSERVED, D1028, "40", D1029, "50"),
                         "Y", series("Y", OBSERVED, D1028, "20", D1029, "20")), NOW);
 
-        // WEIGHT is excluded: with an unpriced holding every weight is null, so ties fall back to symbol order.
+        // totals are null so every weight is null; WEIGHT then orders by value descending, nulls last
+        assertThat(symbols(calculator.holdingsAnalysis(s, List.of(), Map.of(), Map.of(), HoldingsSort.WEIGHT)))
+                .containsExactly("Y", "X", "W");
         for (HoldingsSort sort : List.of(HoldingsSort.DAY_CHANGE, HoldingsSort.PNL)) {
-            List<String> order = symbols(calculator.holdingsAnalysis(s, List.of(), Map.of(), sort));
+            List<String> order = symbols(calculator.holdingsAnalysis(s, List.of(), Map.of(), Map.of(), sort));
             assertThat(order.get(2)).isEqualTo("W");
         }
     }

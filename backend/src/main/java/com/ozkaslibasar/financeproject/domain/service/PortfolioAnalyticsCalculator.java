@@ -7,6 +7,7 @@ import com.ozkaslibasar.financeproject.domain.model.analytics.AllocationResult;
 import com.ozkaslibasar.financeproject.domain.model.analytics.AllocationSlice;
 import com.ozkaslibasar.financeproject.domain.model.analytics.AnalyticsStatus;
 import com.ozkaslibasar.financeproject.domain.model.analytics.AssetInfo;
+import com.ozkaslibasar.financeproject.domain.model.analytics.GainItem;
 import com.ozkaslibasar.financeproject.domain.model.analytics.GainsResult;
 import com.ozkaslibasar.financeproject.domain.model.analytics.HoldingAnalysis;
 import com.ozkaslibasar.financeproject.domain.model.analytics.HoldingsAnalysisResult;
@@ -50,6 +51,9 @@ public class PortfolioAnalyticsCalculator {
         List<ValuedHolding> valued = new ArrayList<>();
         Instant newestObservation = null;
         for (PortfolioHolding holding : holdings) {
+            if (holding.quantity() == null || holding.quantity().signum() <= 0) {
+                continue;
+            }
             PriceSeries priceSeries = series.get(holding.symbol());
             if (priceSeries == null || priceSeries.isEmpty()) {
                 notes.add(holding.symbol() + ": no price history");
@@ -111,7 +115,7 @@ public class PortfolioAnalyticsCalculator {
         });
         slices.sort(Comparator.comparing(AllocationSlice::value, Comparator.nullsLast(Comparator.<BigDecimal>reverseOrder()))
                 .thenComparing(AllocationSlice::key));
-        return new AllocationResult(snapshot.status(), snapshot.asOf(), snapshot.currency(), snapshot.notes(),
+        return new AllocationResult(snapshot.status(), snapshot.asOf(), snapshot.currency(), snapshot.notes(), snapshot.value(),
                 by == AllocationBy.SECTOR ? SECTOR_LIMIT : HOLDING_LIMIT, slices);
     }
 
@@ -128,20 +132,33 @@ public class PortfolioAnalyticsCalculator {
                 losers++;
             }
         }
+        List<GainItem> items = snapshot.holdings().stream()
+                .map(h -> new GainItem(h.symbol(), h.pnl(), h.pnlPct()))
+                .sorted(Comparator.comparing(GainItem::pnl, Comparator.nullsLast(Comparator.<BigDecimal>reverseOrder()))
+                        .thenComparing(GainItem::symbol))
+                .toList();
         return new GainsResult(snapshot.status(), snapshot.asOf(), snapshot.currency(), withoutCashNote(snapshot),
-                winners, losers, snapshot.unrealizedPnl());
+                winners, losers, snapshot.unrealizedPnl(), items);
     }
 
     public HoldingsAnalysisResult holdingsAnalysis(PortfolioSnapshot snapshot,
                                                    List<PortfolioHolding> holdingsOneMonthAgo,
+                                                   Map<String, PriceSeries> seriesOneMonthAgo,
                                                    Map<String, AssetInfo> info, HoldingsSort sort) {
-        Map<String, BigDecimal> weightThen = weightsOneMonthAgo(snapshot, holdingsOneMonthAgo);
+        List<String> notes = new ArrayList<>(snapshot.notes());
+        List<String> unpricedThen = new ArrayList<>();
+        Map<String, BigDecimal> weightThen =
+                weightsOneMonthAgo(snapshot, holdingsOneMonthAgo, seriesOneMonthAgo, unpricedThen);
+        if (!unpricedThen.isEmpty()) {
+            notes.add("weightDelta1M unavailable: " + unpricedThen.stream().sorted().findFirst().orElseThrow()
+                    + " not priced one month ago");
+        }
         List<HoldingAnalysis> items = new ArrayList<>();
         for (ValuedHolding holding : snapshot.holdings()) {
             AssetInfo assetInfo = info.get(holding.symbol());
             items.add(new HoldingAnalysis(holding.symbol(),
                     assetInfo == null ? null : assetInfo.name(), assetInfo == null ? null : assetInfo.sector(),
-                    holding.quantity(), holding.price(), holding.value(), weight(holding.value(), snapshot.value()),
+                    holding.quantity(), holding.avgCost(), holding.price(), holding.value(), weight(holding.value(), snapshot.value()),
                     holding.dayChange(),
                     windowReturn(holding, holding.previousClose()),
                     windowReturn(holding, floorBefore(holding, false)),
@@ -154,9 +171,15 @@ public class PortfolioAnalyticsCalculator {
             case PNL -> HoldingAnalysis::pnl;
         };
         items.sort(Comparator.comparing(key, Comparator.nullsLast(Comparator.<BigDecimal>reverseOrder()))
+                .thenComparing(HoldingAnalysis::value, Comparator.nullsLast(Comparator.<BigDecimal>reverseOrder()))
                 .thenComparing(HoldingAnalysis::symbol));
-        return new HoldingsAnalysisResult(snapshot.status(), snapshot.asOf(), snapshot.currency(),
-                withoutCashNote(snapshot), items);
+        return new HoldingsAnalysisResult(snapshot.status(), snapshot.asOf(), snapshot.currency(), notes, items);
+    }
+
+    /** The reference date for one-month-ago weights: the portfolio priceDate minus one month. */
+    public LocalDate oneMonthAgo(PortfolioSnapshot snapshot) {
+        LocalDate priceDate = snapshot.priceDate();
+        return priceDate == null ? null : priceDate.minusMonths(1);
     }
 
     /** Realized P&L of the current year: all-time realized minus realized before 1 January (ledger average cost). */
@@ -173,9 +196,13 @@ public class PortfolioAnalyticsCalculator {
                 .reduce(BigDecimal.ZERO, BigDecimal::add);
     }
 
+    private static BigDecimal avgCost(PortfolioHolding h) {
+        return h.averageCost() == null ? null : money(h.averageCost());
+    }
+
     private static ValuedHolding unpriced(PortfolioHolding h, PriceSeries series) {
-        return new ValuedHolding(h.symbol(), h.assetType(), h.quantity(), h.costBasis(), h.currency(), series,
-                null, null, null, null, null, null, null);
+        return new ValuedHolding(h.symbol(), h.assetType(), h.quantity(), avgCost(h), h.costBasis(), h.currency(),
+                series, null, null, null, null, null, null, null);
     }
 
     private static ValuedHolding priced(PortfolioHolding h, PriceSeries series) {
@@ -184,35 +211,42 @@ public class PortfolioAnalyticsCalculator {
         BigDecimal value = h.quantity().multiply(price);
         BigDecimal pnl = value.subtract(h.costBasis());
         BigDecimal dayChange = previous == null ? null : h.quantity().multiply(price.subtract(previous));
-        return new ValuedHolding(h.symbol(), h.assetType(), h.quantity(), h.costBasis(), h.currency(), series,
-                price, previous, series.lastDate(), money(value), dayChange == null ? null : money(dayChange),
+        return new ValuedHolding(h.symbol(), h.assetType(), h.quantity(), avgCost(h), h.costBasis(), h.currency(),
+                series, price, previous, series.lastDate(), money(value), dayChange == null ? null : money(dayChange),
                 money(pnl), ratio(pnl, h.costBasis()));
     }
 
-    /** Weight of each symbol one month before the portfolio priceDate; null when that date cannot be valued. */
-    private Map<String, BigDecimal> weightsOneMonthAgo(PortfolioSnapshot snapshot, List<PortfolioHolding> thenHoldings) {
-        // The portfolio priceDate is the latest priceDate among priced holdings.
-        LocalDate priceDate = snapshot.holdings().stream().map(ValuedHolding::priceDate).filter(Objects::nonNull)
-                .max(Comparator.naturalOrder()).orElse(null);
-        if (priceDate == null || snapshot.value() == null || thenHoldings.isEmpty()) {
+    /**
+     * Weight of each symbol one month before the portfolio priceDate; null when that date cannot be valued, in which
+     * case the symbols without a usable price then are added to {@code unpricedThen}.
+     */
+    private Map<String, BigDecimal> weightsOneMonthAgo(PortfolioSnapshot snapshot, List<PortfolioHolding> thenHoldings,
+                                                       Map<String, PriceSeries> seriesOneMonthAgo,
+                                                       List<String> unpricedThen) {
+        LocalDate then = oneMonthAgo(snapshot);
+        if (then == null || snapshot.value() == null || thenHoldings.isEmpty()) {
             return null;
         }
-        LocalDate then = priceDate.minusMonths(1);
-        Map<String, PriceSeries> seriesBySymbol = new HashMap<>();
-        snapshot.holdings().forEach(h -> seriesBySymbol.put(h.symbol(), h.series()));
+        Map<String, PriceSeries> seriesBySymbol = new HashMap<>(seriesOneMonthAgo);
+        snapshot.holdings().forEach(h -> {
+            if (h.series() != null) {
+                seriesBySymbol.put(h.symbol(), h.series());
+            }
+        });
         Map<String, BigDecimal> valueThen = new HashMap<>();
         BigDecimal totalThen = BigDecimal.ZERO;
         for (PortfolioHolding held : thenHoldings) {
             PriceSeries series = seriesBySymbol.get(held.symbol());
             BigDecimal close = series == null ? null : series.floorClose(then);
             if (close == null || !snapshot.currency().equalsIgnoreCase(held.currency())) {
-                return null;
+                unpricedThen.add(held.symbol());
+                continue;
             }
             BigDecimal value = held.quantity().multiply(close);
             valueThen.put(held.symbol(), value);
             totalThen = totalThen.add(value);
         }
-        if (totalThen.signum() <= 0) {
+        if (!unpricedThen.isEmpty() || totalThen.signum() <= 0) {
             return null;
         }
         Map<String, BigDecimal> weights = new HashMap<>();
