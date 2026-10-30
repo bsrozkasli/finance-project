@@ -434,7 +434,14 @@ Other behavior:
   gains response omits it), `weightDelta1M unavailable: <SYMBOL> not priced one month ago`,
   `<SYMBOL>: no close on or before <yyyy-MM-dd>`,
   `return undefined on <yyyy-MM-dd>: non-positive base` (at most three),
-  `history range capped at 5y` (monthly-returns when `months + 1` exceeds 60).
+  `history range capped at 5y` (monthly-returns when `months + 1` exceeds 60),
+  `<SYMBOL>: last close <yyyy-MM-dd>` (a priced holding whose last close is more than
+  5 calendar days before the request date; summary, allocation, gains,
+  holdings/analysis), `dayChange unavailable: <SYMBOL> has no previous close`,
+  `weightDelta1M unavailable: nothing held on <yyyy-MM-dd>`, and on the overview
+  `aggregate unavailable: <N> portfolio(s) not fully priced` (single base currency
+  but a matching portfolio has a `null` value or day change; the mixed-currency note
+  `portfolios use different base currencies; no FX conversion` is not repeated).
 - No `CASH` slice is ever emitted. Sector slices use key `UNCLASSIFIED`, label
   `Sınıflandırılmamış`, for holdings without a sector; `HOLDING` slices use the
   symbol as key and label. Slices sort by value descending, `null` last, ties by key.

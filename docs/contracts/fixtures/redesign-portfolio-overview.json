@@ -2,7 +2,7 @@
   "status": "AVAILABLE",
   "asOf": "2026-10-17T10:00:00Z",
   "currency": "TRY",
-  "notes": ["cash is not modelled by the ledger"],
+  "notes": ["portfolios use different base currencies; no FX conversion"],
   "total": 1,
   "items": [
     {

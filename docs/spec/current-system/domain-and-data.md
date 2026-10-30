@@ -204,16 +204,27 @@ ports with in-memory state.
 ### Portfolio analytics (redesign S1, 2026-10-30)
 
 `PortfolioAnalyticsService` loads inputs through ports; `PortfolioAnalyticsCalculator`
-and `PortfolioReturnSeries` hold the pure math. Both are registered in
-`DomainConfig`. Wire shapes are in `contracts.md`; the choices the requirements left
-open are in `docs/product/decisions/2026-10-30-redesign-s1-portfolio-analytics.md`.
+(which constructs `PortfolioReturnSeries`) holds the pure math. The service,
+calculator and ledger are registered in `DomainConfig`. Wire shapes are in
+`contracts.md`; the choices the requirements left open are in
+`docs/product/decisions/2026-10-30-redesign-s1-portfolio-analytics.md`.
 
 - **Prices.** For each symbol the service reads daily closes through
   `PriceRefreshService.getFreshHistory(symbol, "1d", range)`, one fetch per symbol
-  and range per request. `price` is the last close, `previousClose` the one before
-  it, `priceDate` its date; an intraday quote is never used. A thrown exception is an
-  empty series. Snapshot endpoints use `3mo`; history endpoints use the smallest of
-  `3mo`, `6mo`, `1y`, `2y`, `5y` covering `months + 1` months (capped at `5y`).
+  and range per request. The analytics use the last stored row per calendar day from
+  `price_history`. That table has no interval column, so a stored intraday bar, or the
+  provider's in-session current-day bar, can act as that day's close (known gap,
+  see the decision record). `price` is the last such close, `previousClose` the one
+  before it, `priceDate` its date. A thrown exception is an empty series.
+  `PriceRefreshService` remembers the last refresh attempt per symbol, interval and
+  range for 10 minutes (success, failure or empty answer), so repeated panel requests
+  inside that window read stored rows without calling the provider. Snapshot endpoints
+  use `3mo`; history endpoints use the smallest of `3mo`, `6mo`, `1y`, `2y`, `5y`
+  covering `months + 1` months (capped at `5y`). Asset metadata is looked up once per
+  distinct symbol per request.
+- **Stale prices.** A priced holding whose `priceDate` is more than 5 calendar days
+  before the request date (UTC) adds the note `<SYMBOL>: last close <yyyy-MM-dd>`;
+  status and totals are unchanged.
 - **No FX.** A holding is priced only when its series is non-empty and its ledger
   currency equals the portfolio `baseCurrency` (case-insensitive). The price history
   carries no currency, so the ledger currency of the holding (for history
@@ -223,7 +234,9 @@ open are in `docs/product/decisions/2026-10-30-redesign-s1-portfolio-analytics.m
   `cashWeight` are always `null` and no `CASH` slice exists.
 - **Totals.** `value`, `dayChange`, `dayChangePct`, `unrealizedPnl` and
   `unrealizedPnlPct` are `null` unless every open holding is priced; `dayChange` is
-  also `null` when any holding lacks a previous close. Row values are rounded to
+  also `null` when any holding lacks a previous close (note
+  `dayChange unavailable: <SYMBOL> has no previous close`, first symbol
+  alphabetically). Row values are rounded to
   4 decimals first and totals are sums of the rounded rows, so rows reconcile with
   the total.
 - **Figures.** `value = quantity x price`; `dayChange = sum(quantity x (price -
@@ -241,7 +254,8 @@ open are in `docs/product/decisions/2026-10-30-redesign-s1-portfolio-analytics.m
   at floor closes. It is `null` when the total is unavailable now, when any holding
   at that date has no usable price or is in another currency (note
   `weightDelta1M unavailable: <SYMBOL> not priced one month ago`), or when nothing was
-  held then. A symbol not held then has weight 0.
+  held then (or the total then is not positive; note
+  `weightDelta1M unavailable: nothing held on <yyyy-MM-dd>`). A symbol not held then has weight 0.
 - **Daily valuation series.** Dates are the union of close dates of every symbol ever
   bought, up to the last of them, plus all trade dates. `V(d) = sum(held quantity(d) x
   floor close(d))` with carry-forward; held quantity comes from
