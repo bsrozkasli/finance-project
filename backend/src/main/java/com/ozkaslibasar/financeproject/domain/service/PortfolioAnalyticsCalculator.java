@@ -22,6 +22,7 @@ import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.Instant;
 import java.time.LocalDate;
+import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
@@ -40,6 +41,8 @@ public class PortfolioAnalyticsCalculator {
     private static final BigDecimal SECTOR_LIMIT = new BigDecimal("0.45");
     private static final BigDecimal HOLDING_LIMIT = new BigDecimal("0.25");
     private static final int WEIGHT_PRECISION = 12;
+    private static final int STALE_AFTER_DAYS = 5;
+    private static final String NOTHING_HELD_NOTE = "weightDelta1M unavailable: nothing held on ";
 
     private final PortfolioLedgerService ledger;
     private final PortfolioReturnSeries returnSeries;
@@ -86,6 +89,10 @@ public class PortfolioAnalyticsCalculator {
                 }
             }
         }
+        LocalDate today = now.atZone(ZoneOffset.UTC).toLocalDate();
+        valued.stream().filter(ValuedHolding::priced)
+                .filter(h -> h.priceDate() != null && h.priceDate().isBefore(today.minusDays(STALE_AFTER_DAYS)))
+                .forEach(h -> notes.add(h.symbol() + ": last close " + h.priceDate()));
         notes.add(CASH_NOTE);
 
         long pricedCount = valued.stream().filter(ValuedHolding::priced).count();
@@ -102,6 +109,10 @@ public class PortfolioAnalyticsCalculator {
         BigDecimal pnl = value.subtract(cost);
         BigDecimal dayChange = valued.stream().allMatch(h -> h.dayChange() != null)
                 ? sum(valued, ValuedHolding::dayChange) : null;
+        if (dayChange == null) {
+            valued.stream().filter(h -> h.dayChange() == null).map(ValuedHolding::symbol).sorted().findFirst()
+                    .ifPresent(symbol -> notes.add("dayChange unavailable: " + symbol + " has no previous close"));
+        }
         BigDecimal dayChangePct = dayChange == null ? null : ratio(dayChange, value.subtract(dayChange));
         return new PortfolioSnapshot(status, asOf, baseCurrency, notes, valued, money(value),
                 dayChange == null ? null : money(dayChange), dayChangePct, money(pnl), ratio(pnl, cost));
@@ -164,7 +175,7 @@ public class PortfolioAnalyticsCalculator {
         List<String> notes = new ArrayList<>(snapshot.notes());
         List<String> unpricedThen = new ArrayList<>();
         Map<String, BigDecimal> weightThen =
-                weightsOneMonthAgo(snapshot, holdingsOneMonthAgo, seriesOneMonthAgo, unpricedThen);
+                weightsOneMonthAgo(snapshot, holdingsOneMonthAgo, seriesOneMonthAgo, unpricedThen, notes);
         if (!unpricedThen.isEmpty()) {
             notes.add("weightDelta1M unavailable: " + unpricedThen.stream().sorted().findFirst().orElseThrow()
                     + " not priced one month ago");
@@ -238,9 +249,13 @@ public class PortfolioAnalyticsCalculator {
      */
     private Map<String, BigDecimal> weightsOneMonthAgo(PortfolioSnapshot snapshot, List<PortfolioHolding> thenHoldings,
                                                        Map<String, PriceSeries> seriesOneMonthAgo,
-                                                       List<String> unpricedThen) {
+                                                       List<String> unpricedThen, List<String> notes) {
         LocalDate then = oneMonthAgo(snapshot);
-        if (then == null || snapshot.value() == null || thenHoldings.isEmpty()) {
+        if (then == null || snapshot.value() == null) {
+            return null;
+        }
+        if (thenHoldings.isEmpty()) {
+            notes.add(NOTHING_HELD_NOTE + then);
             return null;
         }
         Map<String, PriceSeries> seriesBySymbol = new HashMap<>(seriesOneMonthAgo);
@@ -262,7 +277,11 @@ public class PortfolioAnalyticsCalculator {
             valueThen.put(held.symbol(), value);
             totalThen = totalThen.add(value);
         }
-        if (!unpricedThen.isEmpty() || totalThen.signum() <= 0) {
+        if (!unpricedThen.isEmpty()) {
+            return null;
+        }
+        if (totalThen.signum() <= 0) {
+            notes.add(NOTHING_HELD_NOTE + then);
             return null;
         }
         Map<String, BigDecimal> weights = new HashMap<>();

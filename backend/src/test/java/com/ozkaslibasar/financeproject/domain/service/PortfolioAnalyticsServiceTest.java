@@ -196,6 +196,64 @@ class PortfolioAnalyticsServiceTest {
         assertThat(result.items().get(0).sector()).isNull();
     }
 
+    @Test
+    void holdingsAnalysisFetchesMetadataOncePerSymbol() {
+        portfolio(1L, "USD");
+        buy(1L, "AAA", "10", "10", "USD", "2026-01-05");
+        buy(1L, "BBB", "10", "10", "USD", "2026-01-05");
+        history("AAA", "3mo", "2026-09-29", "9", "2026-10-29", "12");
+        history("BBB", "3mo", "2026-09-29", "9", "2026-10-29", "12");
+
+        service.holdingsAnalysis(1L, HoldingsSort.WEIGHT);
+
+        verify(metadataPort, times(1)).fetchMetadata("AAA");
+        verify(metadataPort, times(1)).fetchMetadata("BBB");
+    }
+
+    @Test
+    void overviewAggregateNoteWhenAPortfolioIsNotFullyPriced() {
+        portfolio(1L, "USD");
+        portfolio(2L, "USD");
+        buy(1L, "AAA", "10", "10", "USD", "2026-01-05");
+        buy(2L, "BBB", "10", "10", "USD", "2026-01-05");
+        history("AAA", "3mo", "2026-10-28", "10", "2026-10-29", "12");
+        history("BBB", "3mo");
+
+        OverviewResult result = service.overview(MarketScope.ALL, null, null, 50, 0);
+
+        assertThat(result.aggregate().value()).isNull();
+        assertThat(result.aggregate().dayChange()).isNull();
+        assertThat(result.notes()).containsExactly("aggregate unavailable: 1 portfolio(s) not fully priced");
+    }
+
+    @Test
+    void overviewEmptyPortfolioContributesZeroToTheAggregate() {
+        portfolio(1L, "USD");
+        portfolio(2L, "USD");
+        buy(1L, "AAA", "10", "10", "USD", "2026-01-05");
+        history("AAA", "3mo", "2026-10-28", "10", "2026-10-29", "12");
+
+        OverviewResult result = service.overview(MarketScope.ALL, null, null, 50, 0);
+
+        assertThat(result.aggregate().value()).isEqualByComparingTo("120");
+        assertThat(result.aggregate().dayChange()).isEqualByComparingTo("20");
+        assertThat(result.notes()).isEmpty();
+    }
+
+    @Test
+    void overviewGroupsBaseCurrenciesCaseInsensitively() {
+        portfolio(1L, "USD");
+        portfolio(2L, "usd");
+        buy(1L, "AAA", "10", "10", "USD", "2026-01-05");
+        history("AAA", "3mo", "2026-10-28", "10", "2026-10-29", "12");
+
+        OverviewResult result = service.overview(MarketScope.ALL, null, null, 50, 0);
+
+        assertThat(result.currency()).isEqualTo("USD");
+        assertThat(result.notes()).isEmpty();
+        assertThat(result.aggregate().value()).isEqualByComparingTo("120");
+    }
+
     // ------------------------------------------------------------ overview
     @Test
     void overviewFetchesEachSymbolOncePerRequestAcrossPortfolios() {

@@ -37,6 +37,7 @@ import java.util.Comparator;
 import java.util.HashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.NoSuchElementException;
 import java.util.Optional;
@@ -153,7 +154,7 @@ public class PortfolioAnalyticsService {
         }
 
         Set<String> currencies = new LinkedHashSet<>();
-        matching.forEach(p -> currencies.add(p.baseCurrency()));
+        matching.forEach(p -> currencies.add(p.baseCurrency() == null ? null : p.baseCurrency().toUpperCase(Locale.ROOT)));
         boolean singleCurrency = currencies.size() == 1;
         List<String> notes = new ArrayList<>();
         if (!singleCurrency) {
@@ -166,6 +167,13 @@ public class PortfolioAnalyticsService {
         if (value != null && dayChange != null) {
             BigDecimal previous = value.subtract(dayChange);
             dayChangePct = previous.signum() == 0 ? null : dayChange.divide(previous, 6, RoundingMode.HALF_UP);
+        }
+        if (singleCurrency && (value == null || dayChange == null)) {
+            long notFullyPriced = cards.stream().filter(c -> c.status() != AnalyticsStatus.EMPTY)
+                    .filter(c -> c.value() == null || c.dayChange() == null).count();
+            if (notFullyPriced > 0) {
+                notes.add("aggregate unavailable: " + notFullyPriced + " portfolio(s) not fully priced");
+            }
         }
         int from = Math.min(offset, cards.size());
         int to = Math.min(from + limit, cards.size());
@@ -282,7 +290,11 @@ public class PortfolioAnalyticsService {
     /** Names and sectors for the snapshot's symbols; a failed or empty lookup leaves the symbol out. */
     private Map<String, AssetInfo> assetInfo(PortfolioSnapshot snapshot) {
         Map<String, AssetInfo> info = new HashMap<>();
+        Set<String> looked = new java.util.HashSet<>();
         snapshot.holdings().forEach(h -> {
+            if (!looked.add(h.symbol())) {
+                return;
+            }
             try {
                 Optional<AssetMetadataPort.AssetMetadata> metadata = metadataPort.fetchMetadata(h.symbol());
                 if (metadata != null && metadata.isPresent()) {

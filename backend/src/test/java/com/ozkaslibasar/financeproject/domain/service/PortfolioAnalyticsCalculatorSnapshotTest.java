@@ -353,12 +353,49 @@ class PortfolioAnalyticsCalculatorSnapshotTest {
     }
 
     @Test
-    void weightDeltaIsNullWithoutNoteWhenNothingWasHeldThen() {
+    void weightDeltaIsNullWithNoteWhenNothingWasHeldThen() {
         HoldingsAnalysisResult r = calculator.holdingsAnalysis(twoHoldingSnapshot(), List.of(), Map.of(), Map.of(),
                 HoldingsSort.WEIGHT);
 
         assertThat(r.items()).allSatisfy(i -> assertThat(i.weightDelta1M()).isNull());
-        assertThat(r.notes()).containsExactly("cash is not modelled by the ledger");
+        assertThat(r.notes()).containsExactly("cash is not modelled by the ledger",
+                "weightDelta1M unavailable: nothing held on 2026-09-29");
+    }
+
+    @Test
+    void priceOlderThanFiveDaysGetsALastCloseNote() {
+        PortfolioSnapshot s = calculator.snapshot("USD", List.of(holding("OLD", "1", "10", "USD"),
+                        holding("EDGE", "1", "10", "USD")),
+                Map.of("OLD", series("OLD", OBSERVED, LocalDate.of(2026, 10, 19), "10", LocalDate.of(2026, 10, 20), "11"),
+                        "EDGE", series("EDGE", OBSERVED, LocalDate.of(2026, 10, 24), "10",
+                                LocalDate.of(2026, 10, 25), "11")), NOW);
+
+        assertThat(s.notes()).contains("OLD: last close 2026-10-20").doesNotContain("EDGE: last close 2026-10-25");
+        assertThat(s.status()).isEqualTo(AnalyticsStatus.AVAILABLE);
+        assertNum(s.value(), "22");
+    }
+
+    @Test
+    void staleNoteReachesAllocationGainsAndHoldingsResponses() {
+        PortfolioSnapshot s = calculator.snapshot("USD", List.of(holding("OLD", "1", "10", "USD")),
+                Map.of("OLD", series("OLD", OBSERVED, LocalDate.of(2026, 10, 19), "10", LocalDate.of(2026, 10, 20), "11")),
+                NOW);
+
+        assertThat(calculator.allocation(s, AllocationBy.HOLDING, Map.of()).notes())
+                .contains("OLD: last close 2026-10-20");
+        assertThat(calculator.gains(s).notes()).contains("OLD: last close 2026-10-20");
+        assertThat(calculator.holdingsAnalysis(s, List.of(), Map.of(), Map.of(), HoldingsSort.WEIGHT).notes())
+                .contains("OLD: last close 2026-10-20");
+    }
+
+    @Test
+    void missingPreviousCloseAddsDayChangeNoteNamingTheFirstSymbolAlphabetically() {
+        PortfolioSnapshot s = calculator.snapshot("USD",
+                List.of(holding("ZZZ", "1", "10", "USD"), holding("BBB", "1", "10", "USD")),
+                Map.of("ZZZ", series("ZZZ", OBSERVED, D1029, "11"), "BBB", series("BBB", OBSERVED, D1029, "11")), NOW);
+
+        assertThat(s.dayChange()).isNull();
+        assertThat(s.notes()).contains("dayChange unavailable: BBB has no previous close");
     }
 
     @Test
