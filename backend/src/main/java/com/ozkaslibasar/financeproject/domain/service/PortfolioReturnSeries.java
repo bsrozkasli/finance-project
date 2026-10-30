@@ -52,6 +52,8 @@ final class PortfolioReturnSeries {
         Set<YearMonth> touched = new TreeSet<>();
         Set<YearMonth> invalid = new TreeSet<>();
         Set<String> notes = new TreeSet<>();
+        Map<String, LocalDate> noClose = new HashMap<>();
+        List<String> undefined = new ArrayList<>();
         if (last == null) {
             heldEver.forEach(symbol -> notes.add(unpricedNote(symbol, series.get(symbol), base)));
         } else {
@@ -66,11 +68,14 @@ final class PortfolioReturnSeries {
                 BigDecimal value = value(holdings, date, series, base);
                 YearMonth month = YearMonth.from(date);
                 if ((heldNow || heldPrevious) && !month.isBefore(first)) {
-                    collectUnpriced(holdings, series, base, notes);
+                    collectUnpriced(holdings, date, series, base, notes, noClose);
                     touched.add(month);
                     BigDecimal[] flow = flows.getOrDefault(date, new BigDecimal[]{BigDecimal.ZERO, BigDecimal.ZERO});
                     BigDecimal daily = dailyReturn(previousValue, value, flow[0], flow[1]);
                     if (daily == null) {
+                        if (value != null && previousValue != null && undefined.size() < 3) {
+                            undefined.add("return undefined on " + date + ": non-positive base");
+                        }
                         invalid.add(month);
                     } else {
                         product.merge(month, BigDecimal.ONE.add(daily), (a, b) -> a.multiply(b, MC));
@@ -104,9 +109,13 @@ final class PortfolioReturnSeries {
                 }
             }
         }
-        AnalyticsStatus status = available == 0 ? AnalyticsStatus.UNAVAILABLE
+        noClose.forEach((symbol, date) -> notes.add(noCloseNote(symbol, date)));
+        List<String> allNotes = new ArrayList<>(notes);
+        allNotes.addAll(undefined);
+        AnalyticsStatus status = heldEver.isEmpty() ? AnalyticsStatus.EMPTY
+                : available == 0 ? AnalyticsStatus.UNAVAILABLE
                 : available == span ? AnalyticsStatus.AVAILABLE : AnalyticsStatus.PARTIAL;
-        return new MonthlyReturnsResult(status, asOf(heldEver, series, base, now), base, List.copyOf(notes), items,
+        return new MonthlyReturnsResult(status, asOf(heldEver, series, base, now), base, allNotes, items,
                 positive, best, worst);
     }
 
@@ -117,6 +126,9 @@ final class PortfolioReturnSeries {
             return new CompositionResult(AnalyticsStatus.EMPTY, now, base, List.of(), List.of(), List.of());
         }
         Set<String> heldEver = heldSymbols(active);
+        if (heldEver.isEmpty()) {
+            return new CompositionResult(AnalyticsStatus.EMPTY, now, base, List.of(), List.of(), List.of());
+        }
         LocalDate last = lastDate(heldEver, series);
         if (last == null) {
             List<String> notes = heldEver.stream().map(s -> unpricedNote(s, series.get(s), base)).toList();
@@ -135,10 +147,12 @@ final class PortfolioReturnSeries {
 
         Set<String> heldInWindow = new TreeSet<>();
         Set<String> notes = new TreeSet<>();
+        Map<String, LocalDate> noClose = new HashMap<>();
         for (LocalDate date : samples) {
             byDate.get(date).forEach(holding -> heldInWindow.add(holding.symbol()));
-            collectUnpriced(byDate.get(date), series, base, notes);
+            collectUnpriced(byDate.get(date), date, series, base, notes, noClose);
         }
+        noClose.forEach((symbol, date) -> notes.add(noCloseNote(symbol, date)));
         Instant asOf = asOf(heldEver, series, base, now);
         if (heldInWindow.isEmpty()) {
             return new CompositionResult(AnalyticsStatus.EMPTY, asOf, base, List.of(), samples, List.of());
@@ -163,16 +177,16 @@ final class PortfolioReturnSeries {
         if (!others.isEmpty()) {
             List<BigDecimal> values = new ArrayList<>();
             for (LocalDate date : samples) {
-                BigDecimal sum = BigDecimal.ZERO.setScale(4);
+                BigDecimal sum = BigDecimal.ZERO;
                 for (String symbol : others) {
-                    BigDecimal value = symbolValue(symbol, date, byDate.get(date), series, base);
+                    BigDecimal value = rawSymbolValue(symbol, date, byDate.get(date), series, base);
                     if (value == null) {
                         sum = null;
                         break;
                     }
                     sum = sum.add(value);
                 }
-                values.add(sum);
+                values.add(sum == null ? null : sum.setScale(4, RoundingMode.HALF_UP));
             }
             result.add(new CompositionResult.Series(OTHERS_KEY, values));
         }
@@ -297,23 +311,36 @@ final class PortfolioReturnSeries {
 
     private static BigDecimal symbolValue(String symbol, LocalDate date, List<PortfolioHolding> holdings,
                                           Map<String, PriceSeries> series, String base) {
-        for (PortfolioHolding holding : holdings) {
-            if (holding.symbol().equals(symbol)) {
-                BigDecimal value = holdingValue(holding, date, series, base);
-                return value == null ? null : value.setScale(4, RoundingMode.HALF_UP);
-            }
-        }
-        return BigDecimal.ZERO.setScale(4);
+        BigDecimal value = rawSymbolValue(symbol, date, holdings, series, base);
+        return value == null ? null : value.setScale(4, RoundingMode.HALF_UP);
     }
 
-    private static void collectUnpriced(List<PortfolioHolding> holdings, Map<String, PriceSeries> series,
-                                        String base, Set<String> notes) {
+    /** Unrounded value of the symbol at the date: zero when not held, null when held but unpriced. */
+    private static BigDecimal rawSymbolValue(String symbol, LocalDate date, List<PortfolioHolding> holdings,
+                                             Map<String, PriceSeries> series, String base) {
+        for (PortfolioHolding holding : holdings) {
+            if (holding.symbol().equals(symbol)) {
+                return holdingValue(holding, date, series, base);
+            }
+        }
+        return BigDecimal.ZERO;
+    }
+
+    private static void collectUnpriced(List<PortfolioHolding> holdings, LocalDate date,
+                                        Map<String, PriceSeries> series, String base, Set<String> notes,
+                                        Map<String, LocalDate> noClose) {
         for (PortfolioHolding holding : holdings) {
             PriceSeries s = series.get(holding.symbol());
             if (!priced(s, base)) {
                 notes.add(unpricedNote(holding.symbol(), s, base));
+            } else if (s.floorClose(date) == null) {
+                noClose.putIfAbsent(holding.symbol(), date);
             }
         }
+    }
+
+    private static String noCloseNote(String symbol, LocalDate date) {
+        return symbol + ": no close on or before " + date;
     }
 
     private static String unpricedNote(String symbol, PriceSeries s, String base) {

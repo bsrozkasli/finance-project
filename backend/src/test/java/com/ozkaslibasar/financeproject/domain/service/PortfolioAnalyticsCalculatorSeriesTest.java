@@ -316,4 +316,66 @@ class PortfolioAnalyticsCalculatorSeriesTest {
         assertThat(result.series()).isEmpty();
         assertThat(result.asOf()).isEqualTo(NOW);
     }
+
+    // ---------------------------------------------------------------- fix round 1
+
+    @Test
+    void portfolioThatNeverHeldAnythingIsEmptyForMonthlyAndComposition() {
+        List<PortfolioTransaction> txs =
+                List.of(tx(PortfolioTransactionAction.CASH_DEPOSIT, null, "0", "0", "0", "2026-09-01"));
+
+        MonthlyReturnsResult monthly = monthly(txs, Map.of(), 2);
+        assertThat(monthly.status()).isEqualTo(AnalyticsStatus.EMPTY);
+        assertThat(monthly.items()).containsExactly(
+                new MonthlyReturnsResult.Item("2026-09", null), new MonthlyReturnsResult.Item("2026-10", null));
+
+        CompositionResult composition = composition(txs, Map.of(), 5);
+        assertThat(composition.status()).isEqualTo(AnalyticsStatus.EMPTY);
+        assertThat(composition.series()).isEmpty();
+    }
+
+    @Test
+    void missingCloseBeforeHeldDateIsNotedOnceWithEarliestDate() {
+        // AAPL bought 09-01 but its series starts 09-10: held on 09-01 without any close.
+        MonthlyReturnsResult result = monthly(List.of(buy("AAPL", "10", "100", "2026-09-01")),
+                Map.of("AAPL", usd("AAPL", "2026-09-10", "100", "2026-09-30", "110")), 1);
+        assertThat(result.items()).containsExactly(new MonthlyReturnsResult.Item("2026-09", null));
+        assertThat(result.notes()).containsExactly("AAPL: no close on or before 2026-09-01");
+
+        // B bought 10-01 but only has closes from 10-23: first sample 10-16 has no close for it.
+        CompositionResult composition = composition(
+                List.of(buy("A", "10", "10", "2026-10-01"), buy("B", "1", "10", "2026-10-01")),
+                Map.of("A", on("A", "10", "11", "12", "13", "14"),
+                        "B", usd("B", "2026-10-23", "10", "2026-10-30", "12")), 5);
+        assertThat(values(composition, "B")).containsExactlyElementsOf(money(null, "10", "12"));
+        assertThat(composition.notes()).containsExactly("B: no close on or before 2026-10-16");
+    }
+
+    @Test
+    void nonPositiveBaseDayIsNotedAndCappedAtThree() {
+        // Zero closes: V=0 while held and I=0 -> denominator 0 on every day; 4 days, only 3 notes.
+        MonthlyReturnsResult result = monthly(List.of(buy("AAPL", "10", "0", "2026-09-01")),
+                Map.of("AAPL", usd("AAPL", "2026-09-01", "0", "2026-09-02", "0", "2026-09-03", "0",
+                        "2026-09-04", "0")), 1);
+
+        assertThat(result.items()).containsExactly(new MonthlyReturnsResult.Item("2026-09", null));
+        assertThat(result.notes()).containsExactly(
+                "return undefined on 2026-09-01: non-positive base",
+                "return undefined on 2026-09-02: non-positive base",
+                "return undefined on 2026-09-03: non-positive base");
+    }
+
+    @Test
+    void othersRoundsOnceAfterSummingUnroundedMembers() {
+        // X and Y each 1 sh at 10.00004 -> each rounds to 10.0000 (sum of rounded = 20.0000),
+        // but 10.00004 + 10.00004 = 20.00008 -> 20.0001 when rounded once. top=0 puts both in OTHERS.
+        Map<String, PriceSeries> series = Map.of(
+                "X", on("X", "10.00004", "10.00004", "10.00004", "10.00004", "10.00004"),
+                "Y", on("Y", "10.00004", "10.00004", "10.00004", "10.00004", "10.00004"));
+        CompositionResult result = composition(
+                List.of(buy("X", "1", "10", "2026-10-01"), buy("Y", "1", "10", "2026-10-01")), series, 0);
+
+        assertThat(result.series()).extracting(CompositionResult.Series::key).containsExactly("OTHERS");
+        assertThat(values(result, "OTHERS")).containsExactlyElementsOf(money("20.0001", "20.0001", "20.0001"));
+    }
 }
