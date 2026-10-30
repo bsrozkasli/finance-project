@@ -227,6 +227,11 @@ the backend does not read `Retry-After`.
   50% failure threshold, 30-second open state, and bulkhead maximum 10.
 - `PriceRefreshService` avoids unnecessary provider calls by reading persistence
   first, but live-range/intraday requests and stale daily windows can refresh.
+- `PriceRefreshService.getFreshHistory` memoizes refresh attempts for 10 minutes
+  per (symbol, interval, range), in memory per JVM, whether the attempt
+  succeeded, failed, or came back empty; within that window it serves persisted
+  rows without calling the provider. `getFreshLatest` and `lookupFreshLatest`
+  are not memoized, and the memo is never pruned.
 - Provider downloads should not repeat when valid persisted/cache evidence
   satisfies the request.
 - Frontend live polling requests only the de-duplicated portfolio/watchlist
