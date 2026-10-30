@@ -7,11 +7,13 @@ import com.ozkaslibasar.financeproject.domain.model.analytics.AllocationResult;
 import com.ozkaslibasar.financeproject.domain.model.analytics.AllocationSlice;
 import com.ozkaslibasar.financeproject.domain.model.analytics.AnalyticsStatus;
 import com.ozkaslibasar.financeproject.domain.model.analytics.AssetInfo;
+import com.ozkaslibasar.financeproject.domain.model.analytics.CompositionResult;
 import com.ozkaslibasar.financeproject.domain.model.analytics.GainItem;
 import com.ozkaslibasar.financeproject.domain.model.analytics.GainsResult;
 import com.ozkaslibasar.financeproject.domain.model.analytics.HoldingAnalysis;
 import com.ozkaslibasar.financeproject.domain.model.analytics.HoldingsAnalysisResult;
 import com.ozkaslibasar.financeproject.domain.model.analytics.HoldingsSort;
+import com.ozkaslibasar.financeproject.domain.model.analytics.MonthlyReturnsResult;
 import com.ozkaslibasar.financeproject.domain.model.analytics.PortfolioSnapshot;
 import com.ozkaslibasar.financeproject.domain.model.analytics.PriceSeries;
 import com.ozkaslibasar.financeproject.domain.model.analytics.ValuedHolding;
@@ -40,9 +42,23 @@ public class PortfolioAnalyticsCalculator {
     private static final int WEIGHT_PRECISION = 12;
 
     private final PortfolioLedgerService ledger;
+    private final PortfolioReturnSeries returnSeries;
 
     public PortfolioAnalyticsCalculator(PortfolioLedgerService ledger) {
         this.ledger = Objects.requireNonNull(ledger, "ledger must not be null");
+        this.returnSeries = new PortfolioReturnSeries(ledger);
+    }
+
+    /** Time-weighted monthly returns for the {@code months} calendar months ending with the last close month. */
+    public MonthlyReturnsResult monthlyReturns(String baseCurrency, List<PortfolioTransaction> transactions,
+                                               Map<String, PriceSeries> series, int months, Instant now) {
+        return returnSeries.monthlyReturns(baseCurrency, transactions, series, months, now);
+    }
+
+    /** Weekly-sampled position values: top-N symbols plus an OTHERS bucket. */
+    public CompositionResult compositionHistory(String baseCurrency, List<PortfolioTransaction> transactions,
+                                                Map<String, PriceSeries> series, int months, int top, Instant now) {
+        return returnSeries.compositionHistory(baseCurrency, transactions, series, months, top, now);
     }
 
     public PortfolioSnapshot snapshot(String baseCurrency, List<PortfolioHolding> holdings,
