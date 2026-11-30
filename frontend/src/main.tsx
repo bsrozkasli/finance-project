@@ -4,6 +4,13 @@ import { BrowserRouter } from 'react-router-dom';
 import App from './App.tsx';
 import ErrorBoundary from './components/ui/ErrorBoundary';
 import { ToastProvider } from './components/ui/ToastProvider';
+// Self-hosted UI font: the E2E boundary guard forbids every non-Spring origin, so no Google Fonts.
+// The combined weight files carry a unicode-range per subset, so Turkish glyphs (İ ı Ş ş Ğ ğ) come from `latin-ext`.
+import '@fontsource/plus-jakarta-sans/400.css';
+import '@fontsource/plus-jakarta-sans/500.css';
+import '@fontsource/plus-jakarta-sans/600.css';
+import '@fontsource/plus-jakarta-sans/700.css';
+import '@fontsource/plus-jakarta-sans/800.css';
 import './index.css';
 
 const routerBasename = import.meta.env.BASE_URL.replace(/\/+$/, '');
