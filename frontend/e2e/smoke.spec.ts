@@ -1,4 +1,5 @@
 import AxeBuilder from '@axe-core/playwright';
+import { GET_ROUTES } from '../src/test/redesignRoutes';
 import { expect, test } from './fixtures';
 
 const API_BASE = 'http://localhost:8080/api/v1';
@@ -11,6 +12,14 @@ const priceBars = [
   { assetId: 'AAPL', open: 102, high: 110, low: 101, close: 108, volume: 1200, timestamp: '2026-07-09T20:00:00Z' },
   { assetId: 'MSFT', open: 300, high: 325, low: 298, close: 320, volume: 2000, timestamp: '2026-07-09T20:00:00Z' },
 ];
+
+// Redesign v2 endpoints answer 200 UNAVAILABLE with their required collections empty (the same stub bodies the unit
+// suite uses): their data sources are not approved yet, so the smoke must not invent figures for them. The generic
+// `[]` fallback below is not a valid body for any of these, and the panels rightly cannot render it.
+const redesignUnavailable = GET_ROUTES.map((route) => ({
+  pattern: new RegExp(`^${route.path.replace(/:[A-Za-z]+/g, '[^/]+')}$`),
+  body: route.unavailable,
+}));
 
 const emptyResearchSection = (symbol: string) => ({
   status: 'EMPTY',
@@ -32,6 +41,13 @@ test.beforeEach(async ({ page }) => {
 
     if (method === 'GET' && path === '/assets') {
       await route.fulfill({ json: [{ symbol: 'AAPL', name: 'Apple Inc.', type: 'STOCK' }, { symbol: 'MSFT', name: 'Microsoft Corp.', type: 'STOCK' }] });
+      return;
+    }
+
+    // Company header facts (CompanyHeaderStats): honest EMPTY profile/market sections, no invented quote or market cap.
+    if (method === 'GET' && /^\/assets\/[^/]+\/detail$/.test(path)) {
+      const symbol = path.split('/')[2];
+      await route.fulfill({ json: { symbol, profile: emptyResearchSection(symbol), market: emptyResearchSection(symbol), generatedAt: '2026-07-09T20:00:00Z' } });
       return;
     }
 
@@ -148,6 +164,14 @@ test.beforeEach(async ({ page }) => {
       return;
     }
 
+    if (method === 'GET') {
+      const redesign = redesignUnavailable.find((entry) => entry.pattern.test(path));
+      if (redesign) {
+        await route.fulfill({ json: redesign.body as object });
+        return;
+      }
+    }
+
     await route.fulfill({ json: [] });
   });
 });
@@ -179,8 +203,14 @@ test('loads the dashboard and navigates primary frontend routes', async ({ page 
 test('opens shell actions without leaving the backend API boundary', async ({ page }) => {
   await page.goto('/dashboard', { waitUntil: 'domcontentloaded' });
 
-  await page.getByPlaceholder('Kayıtlı varlıklarda ara').fill('micro');
-  await expect(page.getByRole('option', { name: /MSFT.*Microsoft Corp/i })).toBeVisible();
+  const search = page.getByPlaceholder('Kayıtlı varlıklarda ara');
+  await search.fill('micro');
+  const result = page.getByRole('option', { name: /MSFT.*Microsoft Corp/i });
+  await expect(result).toBeVisible();
+  // Escape dismisses the typeahead. On a 375px viewport the wrapped top bar puts the Ayarlar button under the open
+  // result list, so a tap there would pick a result instead of opening settings.
+  await search.press('Escape');
+  await expect(result).toHaveCount(0);
 
   await page.locator('button[aria-label="Ayarlar"]:visible').click();
   await expect(page.getByRole('dialog', { name: 'Ayarlar' })).toBeVisible();
@@ -215,7 +245,8 @@ test('dark research desk keeps evidence, source focus and six tasks usable', asy
   await expect(page.getByRole('heading',{name:'Apple Inc.',exact:true})).toBeVisible();
   await expect(page.getByRole('heading',{name:'Gelir ve net kâr',exact:true})).toBeVisible();
   const colors=await page.locator('.desk-app').evaluate(node=>getComputedStyle(node).backgroundColor);
-  expect(colors).toBe('rgb(14, 18, 24)');
+  // Redesign v2 page token #0E1015 (docs/spec/proposed/ui-redesign-v2.md X-10); the research desk used #0E1218 before.
+  expect(colors).toBe('rgb(14, 16, 21)');
   await page.getByRole('tab',{name:'Finansallar',exact:true}).click();
   await expect(page.getByRole('heading',{name:'Gelir ve net kâr',exact:true})).toBeVisible();
   await expect(page.getByRole('table',{name:'Yıllık finansallar'})).toBeVisible();
@@ -234,7 +265,9 @@ test('dark research desk keeps evidence, source focus and six tasks usable', asy
   const axe=await new AxeBuilder({page}).withTags(['wcag2a','wcag2aa','wcag21aa']).analyze();
   expect(axe.violations.map(item=>({id:item.id,nodes:item.nodes.map(node=>node.target)}))).toEqual([]);
   if(testInfo.project.name.includes('desktop')){
-    await page.setViewportSize({width:1440,height:1000});
+    // D05 needs viewport >= 1440 AND >= 900px of content left beside the 280px aside. The redesign v2 sidebar is 224px
+    // (it was 184px), so 1440 now correctly falls back to the modal; 1536 satisfies both thresholds.
+    await page.setViewportSize({width:1536,height:1000});
     await page.getByRole('button',{name:'Kaynak ayrıntıları',exact:true}).click();
     await expect(page.locator('#research-source-aside')).toBeVisible();
     expect(await page.locator('.research-content').evaluate(node=>node.getBoundingClientRect().width)).toBeGreaterThanOrEqual(900);
