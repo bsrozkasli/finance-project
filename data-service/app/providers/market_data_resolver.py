@@ -411,9 +411,8 @@ class MarketDataResolver:
             self._set_health_metric(name, ProviderStatus.HEALTHY)
 
     def _record_empty(self, name: str, operation: str) -> None:
-        """Soft failure - empty response. Increment failure count but do not blacklist."""
+        """Empty response: counted for empty/fallback metrics only; neither counts toward nor resets the blacklist failure count."""
         with self._lock:
-            self._failure_counts[name] += 1
             self._fallback_counters[name] += 1
             self._empty_counters[name] += 1
             PROVIDER_EMPTY_TOTAL.labels(provider=name, operation=operation).inc()
