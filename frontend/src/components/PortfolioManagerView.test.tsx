@@ -149,7 +149,8 @@ describe('PortfolioManagerView', () => {
     installPortfolioHandlers();
     server.use(http.get(apiUrl('/portfolio/positions/performance'), () => HttpResponse.json([])));
     renderPortfolio(portfolio, [makeStock('AAPL', 210)]);
-    expect(await screen.findByRole('status')).toHaveTextContent('1/2 pozisyonun fiyatı var');
+    // The lazy-panel Suspense fallback is also a status region while its chunk loads, so address the notice by its text.
+    expect(await screen.findByText(/1\/2 pozisyonun fiyatı var/)).toHaveAttribute('role', 'status');
     expect(screen.getByText('Güncel değer').parentElement).toHaveTextContent('-');
   });
 

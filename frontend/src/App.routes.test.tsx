@@ -8,6 +8,8 @@ import { server } from './test/server';
 
 const apiUrl = (path: string) => `${API_BASE}${path}`;
 
+const REDESIGN_NEWS_PATHS = new Set(['items', 'portfolio-impact', 'sector-impact', 'topics']);
+
 const emptyPaged = { content: [], totalElements: 0, totalPages: 0, number: 0 };
 
 const installShellHandlers = () => {
@@ -16,7 +18,11 @@ const installShellHandlers = () => {
     http.get(apiUrl('/fundamentals/:symbol'), () => new HttpResponse(null, { status: 503 })),
     http.get(apiUrl('/fundamentals/:symbol/ratios'), () => new HttpResponse(null, { status: 503 })),
     http.get(apiUrl('/fundamentals/:symbol/history'), () => new HttpResponse(null, { status: 503 })),
-    http.get(apiUrl('/news/:symbol'), () => HttpResponse.json([])),
+    // `/news/:symbol` must not swallow the literal redesign routes (`/news/portfolio-impact`, `/news/items`, ...):
+    // Spring resolves a literal path before a path variable, so fall through to the default stubs for those.
+    http.get(apiUrl('/news/:symbol'), ({ params }) => (
+      REDESIGN_NEWS_PATHS.has(String(params.symbol)) ? undefined : HttpResponse.json([])
+    )),
     http.get(apiUrl('/portfolios'), () => HttpResponse.json([])),
     http.get(apiUrl('/portfolio/summary'), () => HttpResponse.json({ totalValue: 0, cashBalance: 0, dailyPnL: 0, dailyPnLPercent: 0, totalPnL: 0, totalReturn: 0 })),
     http.get(apiUrl('/portfolio/performance'), () => HttpResponse.json({ period: '1M', series: [] })),
