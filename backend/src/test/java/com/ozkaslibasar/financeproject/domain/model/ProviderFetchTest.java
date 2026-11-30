@@ -1,6 +1,7 @@
 package com.ozkaslibasar.financeproject.domain.model;
 
 import com.ozkaslibasar.financeproject.domain.model.ProviderFetch.Outcome;
+import com.ozkaslibasar.financeproject.domain.port.outbound.MarketCalendarPort;
 import com.ozkaslibasar.financeproject.domain.port.outbound.ResearchDataPort;
 import com.ozkaslibasar.financeproject.domain.port.outbound.TechnicalAnalysisPort;
 import org.junit.jupiter.api.Test;
@@ -76,6 +77,20 @@ class ProviderFetchTest {
         assertThat(port.fetchInstitutionalScoresResult("AAPL").data()).isEqualTo(scores);
         assertThat(port.fetchInstitutionalScoresResult("NONE").outcome()).isEqualTo(Outcome.EMPTY);
         assertThat(port.fetchFundamentalResult("NONE").message()).isEqualTo("Provider returned no data");
+    }
+
+    @Test
+    void marketCalendarPortDefaultWrapsTheEarningsListAsOkOrEmpty() {
+        MarketCalendarPort port = mock(MarketCalendarPort.class, CALLS_REAL_METHODS);
+        EarningsEvent event = new EarningsEvent("AAPL", "2026-12-07", null, null, null, null, null);
+        when(port.fetchEarnings(List.of("AAPL"))).thenReturn(List.of(event));
+        when(port.fetchEarnings(List.of("NONE"))).thenReturn(List.of());
+        when(port.fetchEarnings(List.of("NULL"))).thenReturn(null);
+
+        assertThat(port.fetchEarningsResult(List.of("AAPL")).data()).containsExactly(event);
+        assertThat(port.fetchEarningsResult(List.of("NONE")).outcome()).isEqualTo(Outcome.EMPTY);
+        assertThat(port.fetchEarningsResult(List.of("NULL")).outcome()).isEqualTo(Outcome.EMPTY);
+        assertThat(port.fetchEarningsResult(List.of("NONE")).message()).isEqualTo("Provider returned no data");
     }
 
     @Test

@@ -19,6 +19,7 @@ import com.ozkaslibasar.financeproject.domain.model.PortfolioTransaction;
 import com.ozkaslibasar.financeproject.domain.model.PortfolioTransactionAction;
 import com.ozkaslibasar.financeproject.domain.model.PortfolioTransactionSource;
 import com.ozkaslibasar.financeproject.domain.model.PriceHistory;
+import com.ozkaslibasar.financeproject.domain.model.ProviderFetch;
 import com.ozkaslibasar.financeproject.domain.model.analytics.AnalyticsStatus;
 import com.ozkaslibasar.financeproject.domain.model.risk.AlertSeverity;
 import com.ozkaslibasar.financeproject.domain.model.risk.PortfolioRuleViolationException;
@@ -102,7 +103,8 @@ class PortfolioRiskServiceTest {
                     .flatMap(e -> e.getValue().stream()).toList();
         });
         when(targetWeightPort.findByPortfolioId(anyLong())).thenReturn(List.of());
-        when(marketCalendarPort.fetchEarnings(anyList())).thenReturn(List.of());
+        when(marketCalendarPort.fetchEarningsResult(anyList()))
+                .thenReturn(ProviderFetch.empty(ProviderFetch.NO_DATA_MESSAGE));
     }
 
     // ---------------------------------------------------------------- helpers
@@ -517,10 +519,10 @@ class PortfolioRiskServiceTest {
         closeAt("AAA", "100");
         closeAt("BBB", "100");
         closeAt("CCC", "100");
-        when(marketCalendarPort.fetchEarnings(List.of("AAA", "BBB", "CCC"))).thenReturn(List.of(
+        when(marketCalendarPort.fetchEarningsResult(List.of("AAA", "BBB", "CCC"))).thenReturn(ProviderFetch.ok(List.of(
                 new EarningsEvent("AAA", "2026-12-07", null, null, null, null, null),
                 new EarningsEvent("BBB", "2026-12-08", null, null, null, null, null),
-                new EarningsEvent("CCC", "not-a-date", null, null, null, null, null)));
+                new EarningsEvent("CCC", "not-a-date", null, null, null, null, null))));
 
         RiskAlertsResult result = service.riskAlerts(1L, AlertSeverity.INFO);
 
@@ -530,7 +532,22 @@ class PortfolioRiskServiceTest {
             assertThat(alert.message()).isEqualTo("AAA 2026-12-07 tarihinde finansal sonuç açıklayacak.");
         });
         assertThat(result.status()).isEqualTo(AnalyticsStatus.AVAILABLE);
-        verify(marketCalendarPort, times(1)).fetchEarnings(List.of("AAA", "BBB", "CCC"));
+        verify(marketCalendarPort, times(1)).fetchEarningsResult(List.of("AAA", "BBB", "CCC"));
+    }
+
+    @Test
+    void riskAlertsTreatsAnEmptyEarningsOutcomeAsNoEarningsNotAsAFailure() {
+        portfolio(1L, "TRY");
+        buy(1L, "AAA", "10", "100", "TRY");
+        closeAt("AAA", "100");
+        when(marketCalendarPort.fetchEarningsResult(anyList()))
+                .thenReturn(ProviderFetch.empty(ProviderFetch.NO_DATA_MESSAGE));
+
+        RiskAlertsResult result = service.riskAlerts(1L, null);
+
+        assertThat(result.status()).isEqualTo(AnalyticsStatus.AVAILABLE);
+        assertThat(result.skipped()).noneMatch(rule -> rule.rule() == RiskAlertCode.UPCOMING_EARNINGS);
+        assertThat(result.items()).noneMatch(a -> a.code() == RiskAlertCode.UPCOMING_EARNINGS);
     }
 
     @Test
@@ -538,7 +555,7 @@ class PortfolioRiskServiceTest {
         portfolio(1L, "TRY");
         buy(1L, "AAA", "10", "100", "TRY");
         closeAt("AAA", "100");
-        when(marketCalendarPort.fetchEarnings(anyList())).thenThrow(new IllegalStateException("calendar down"));
+        when(marketCalendarPort.fetchEarningsResult(anyList())).thenThrow(new IllegalStateException("calendar down"));
 
         RiskAlertsResult result = service.riskAlerts(1L, null);
 
@@ -549,11 +566,45 @@ class PortfolioRiskServiceTest {
     }
 
     @Test
+    void riskAlertsTurnsAFailedEarningsOutcomeIntoASkippedRuleAndAPartialStatus() {
+        portfolio(1L, "TRY");
+        buy(1L, "AAA", "10", "100", "TRY");
+        closeAt("AAA", "100");
+        when(marketCalendarPort.fetchEarningsResult(anyList()))
+                .thenReturn(ProviderFetch.failed("Provider request failed"));
+
+        RiskAlertsResult result = service.riskAlerts(1L, null);
+
+        assertThat(result.status()).isEqualTo(AnalyticsStatus.PARTIAL);
+        assertThat(result.skipped()).contains(
+                new SkippedRule(null, RiskAlertCode.UPCOMING_EARNINGS, "earnings calendar unavailable"));
+        assertThat(result.items()).noneMatch(a -> a.code() == RiskAlertCode.UPCOMING_EARNINGS);
+    }
+
+    @Test
+    void riskAlertsTreatsRateLimitedAndInsufficientEarningsOutcomesAsFailedFetches() {
+        portfolio(1L, "TRY");
+        buy(1L, "AAA", "10", "100", "TRY");
+        closeAt("AAA", "100");
+        when(marketCalendarPort.fetchEarningsResult(anyList()))
+                .thenReturn(ProviderFetch.rateLimited("Provider rate limited"))
+                .thenReturn(ProviderFetch.insufficientData("Insufficient history"));
+
+        for (int call = 0; call < 2; call++) {
+            RiskAlertsResult result = service.riskAlerts(1L, null);
+
+            assertThat(result.status()).isEqualTo(AnalyticsStatus.PARTIAL);
+            assertThat(result.skipped()).contains(
+                    new SkippedRule(null, RiskAlertCode.UPCOMING_EARNINGS, "earnings calendar unavailable"));
+        }
+    }
+
+    @Test
     void riskAlertsTreatsANullEarningsAnswerAsAFailedFetch() {
         portfolio(1L, "TRY");
         buy(1L, "AAA", "10", "100", "TRY");
         closeAt("AAA", "100");
-        when(marketCalendarPort.fetchEarnings(anyList())).thenReturn(null);
+        when(marketCalendarPort.fetchEarningsResult(anyList())).thenReturn(null);
 
         RiskAlertsResult result = service.riskAlerts(1L, null);
 
@@ -590,7 +641,7 @@ class PortfolioRiskServiceTest {
         assertThat(result.items()).isEmpty();
         assertThat(result.skipped()).isEmpty();
         assertThat(result.counts()).isEqualTo(new RiskAlertsResult.Counts(0, 0, 0));
-        verify(marketCalendarPort, never()).fetchEarnings(anyList());
+        verify(marketCalendarPort, never()).fetchEarningsResult(anyList());
         verify(metadataPort, never()).fetchMetadata(anyString());
     }
 

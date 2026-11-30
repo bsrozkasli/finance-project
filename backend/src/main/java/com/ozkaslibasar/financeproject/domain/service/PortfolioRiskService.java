@@ -2,6 +2,7 @@ package com.ozkaslibasar.financeproject.domain.service;
 
 import com.ozkaslibasar.financeproject.domain.model.EarningsEvent;
 import com.ozkaslibasar.financeproject.domain.model.Portfolio;
+import com.ozkaslibasar.financeproject.domain.model.ProviderFetch;
 import com.ozkaslibasar.financeproject.domain.model.analytics.AnalyticsStatus;
 import com.ozkaslibasar.financeproject.domain.model.analytics.AssetInfo;
 import com.ozkaslibasar.financeproject.domain.model.analytics.PortfolioSnapshot;
@@ -145,11 +146,23 @@ public class PortfolioRiskService {
         return calculator.riskAlerts(input, info, earnings, severityOrNull, today);
     }
 
-    /** The earnings of the open symbols, or {@code null} when the calendar fetch failed. */
+    /**
+     * The earnings of the open symbols. OK gives the data and EMPTY gives an empty list (the calendar answered
+     * that nothing is due). Every other outcome, a null answer and a thrown exception give {@code null}: the
+     * fetch failed and the rule is skipped, never read as "no earnings".
+     */
     private List<EarningsEvent> earningsOrNull(PortfolioSnapshot snapshot) {
         List<String> symbols = snapshot.holdings().stream().map(ValuedHolding::symbol).distinct().sorted().toList();
         try {
-            return marketCalendarPort.fetchEarnings(symbols);
+            ProviderFetch<List<EarningsEvent>> fetch = marketCalendarPort.fetchEarningsResult(symbols);
+            if (fetch == null) {
+                return null;
+            }
+            return switch (fetch.outcome()) {
+                case OK -> fetch.data();
+                case EMPTY -> List.of();
+                default -> null;
+            };
         } catch (RuntimeException e) {
             return null;
         }
