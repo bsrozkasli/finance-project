@@ -116,6 +116,17 @@ tests for success, empty response, provider failure, and fallback ordering.
 - Macro snapshot fields are independently nullable. The Spring endpoint returns
   503 when every macro field is unavailable.
 - FMP calendar failure or missing key returns empty lists, not fabricated events.
+- Portfolio risk alerts (`GET /portfolios/{portfolioId}/risk-alerts`) read earnings through
+  `MarketCalendarPort.fetchEarningsResult`, which keeps a data-service failure apart from
+  "no earnings". `DataServiceMarketCalendarAdapter` maps an empty body or HTTP 404 to
+  `EMPTY` (nothing is due), 422 to `INSUFFICIENT_DATA`, 429 to `RATE_LIMITED`, and any
+  other status, I/O error, timeout or unreadable body to `FAILED`. Any outcome other than
+  `OK` or `EMPTY` skips the `UPCOMING_EARNINGS` rule (`skipped` reason
+  `earnings calendar unavailable`) and lowers an `AVAILABLE` response to `PARTIAL`; it is
+  never read as "no earnings". A data-service `200` with an empty list, which is how the
+  data-service reports a missing FMP key or an FMP failure (previous calendar bullet), is
+  `EMPTY`. `MarketCalendarPort.fetchEarnings` and `GET /calendar/earnings` are unchanged
+  and still return an empty list on failure.
 - Financial history (`GET /api/v1/research/financial-history/{symbol}`) degrades per cell: missing
   values are `null` and the status is `PARTIAL`. When no statement has data the response is a 200
   with `status` `EMPTY` and empty lists; only when all three statement reads fail does it

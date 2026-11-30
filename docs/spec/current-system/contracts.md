@@ -138,6 +138,14 @@ Every path below is relative to `/api/v1`.
 | Portfolio analytics | `GET /portfolios/{portfolioId}/monthly-returns?months=` | Time-weighted monthly returns; `months` 1..60 (default 12), else `400`. Fixture `redesign-portfolio-monthly-returns.json` |
 | Portfolio analytics | `GET /portfolios/{portfolioId}/holdings/analysis?sort=` | Per-holding weight, window returns and P&L; `sort` is `WEIGHT` (default), `DAY_CHANGE` or `PNL`. Fixture `redesign-portfolio-holdings-analysis.json` |
 | Portfolio analytics | `GET /portfolios/{portfolioId}/composition-history?months=&top=` | Weekly-sampled position values; `months` 1..36 (default 6), `top` 1..10 (default 5), else `400`. Fixture `redesign-portfolio-composition-history.json` |
+| Risk and stops | `GET /portfolios/{portfolioId}/stop-levels` | One item per stored stop-loss or take-profit level of the portfolio's open positions, nearest first; see "Risk, stops, target weights and rebalance (additive, 2026-11-30)". `404` for an unknown portfolio. Fixture `redesign-stop-levels.json` |
+| Risk and stops | `PUT /portfolios/{portfolioId}/positions/{symbol}/stop-levels` | Body `{"stopLoss": <number or null>, "takeProfit": <number or null>}` replaces both levels; a `null` or absent field clears that level. Returns one stop item without an envelope: the `STOP_LOSS` item when `stopLoss` is set, otherwise the `TAKE_PROFIT` item. `400` for a missing, malformed or non-numeric body; `404` for an unknown portfolio; `422` (standard error body) with message `at least one level is required`, `levels must be positive` or `no open position for <SYMBOL>`. Fixture `redesign-stop-level.json` |
+| Risk and stops | `DELETE /portfolios/{portfolioId}/positions/{symbol}/stop-levels` | Removes the stored levels of the symbol and answers `204` with no body, also when nothing was stored. `404` for an unknown portfolio. |
+| Risk and stops | `GET /stop-levels/upcoming?pinned=&limit=` | The nearest stop items across the default user's portfolios. `pinned` defaults to `true` (pinned portfolios only; `false` includes every portfolio); `limit` 1..50 (default 8). `400` for a `limit` out of range or not an integer, or a `pinned` that is not a boolean. Fixture `redesign-stop-levels.json` |
+| Risk and stops | `GET /portfolios/{portfolioId}/risk-alerts?severity=` | Rule-based alerts with `counts` and the `skipped` rules. `severity` is optional (`CRITICAL`, `WARNING` or `INFO`, case-sensitive, else `400`) and filters `items` only. `404` for an unknown portfolio. Fixture `redesign-risk-alerts.json` |
+| Risk and stops | `GET /portfolios/{portfolioId}/target-weights` | The stored targets, or the default policy with `isDefault` `true` when none are stored. `404` for an unknown portfolio. Fixture `redesign-target-weights.json` |
+| Risk and stops | `PUT /portfolios/{portfolioId}/target-weights` | Body `{"targets": [{"key": <string>, "weight": <number>}]}` replaces every stored target and answers like `GET`. `400` for a missing or malformed body, a missing `targets` or a non-numeric weight; `404` for an unknown portfolio; `422` (standard error body) with message `targets must not be empty`, `invalid key`, `duplicate key <KEY>`, `weight out of range for <KEY>` or `weights must sum to 1`. Fixture `redesign-target-weights.json` |
+| Risk and stops | `GET /portfolios/{portfolioId}/rebalance-suggestions?thresholdPp=` | Informational gap between target and current weight per key; no quantity and no order. `thresholdPp` defaults to `5` and must satisfy `0 < thresholdPp <= 100`, else `400` (also when it is not a number). `404` for an unknown portfolio. Fixture `redesign-rebalance-suggestions.json` |
 
 ### CSV import schema v1
 
@@ -380,10 +388,12 @@ Wire rules:
   `weightDelta1M`, in percentage points (`2.5` = 2.5 pp), rounded to 4 decimals.
 - Missing evidence is `null` (or an empty list) with a status and a note; it is
   never `0`, a cost-based value or an estimate.
-- `PortfolioCard.market` and `aggregate.criticalRiskCount` are omitted from the JSON
-  (not `null`) because the frontend schema marks them optional but not nullable.
+- `PortfolioCard.market` and, in one case, `aggregate.criticalRiskCount` are omitted from
+  the JSON (not `null`) because the frontend schema marks them optional but not nullable.
   `market` is omitted until instrument identity has a source (OQ-2);
-  `criticalRiskCount` until slice S2.
+  `criticalRiskCount` is an integer since slice S2 and is omitted only when the overview
+  answers `UNAVAILABLE` for a `market` or `riskLevel` filter (see "Risk, stops, target
+  weights and rebalance (additive, 2026-11-30)").
 - `400` (standard error body): `limit`/`offset`/`months`/`top` out of range, missing
   or unknown `by`, unknown `market`/`riskLevel`/`sort` value, missing `pinned`.
   `404`: unknown `portfolioId` (standard error body, message `Portfolio not found: <id>`).
@@ -392,7 +402,7 @@ Per route (fields beyond the envelope):
 
 | Route | Fields |
 |---|---|
-| overview | `total` (matching portfolios before paging), `items[]` (`portfolioId`, `name`, `pinned`, `positionCount`, `value`, `dayChange`, `dayChangePct`, `returnPct`, `riskScore`, `riskLevel`, `pricingComplete`; `market` omitted), `aggregate` (`portfolioCount`, `value`, `dayChange`, `dayChangePct`; `criticalRiskCount` omitted) |
+| overview | `total` (matching portfolios before paging), `items[]` (`portfolioId`, `name`, `pinned`, `positionCount`, `value`, `dayChange`, `dayChangePct`, `returnPct`, `riskScore`, `riskLevel`, `pricingComplete`; `market` omitted), `aggregate` (`portfolioCount`, `value`, `dayChange`, `dayChangePct`, `criticalRiskCount`) |
 | pin | `portfolioId`, `pinned` |
 | summary | `portfolioId`, `value`, `cash` (always `null`), `dayChange`, `dayChangePct`, `unrealizedPnl`, `unrealizedPnlPct`, `realizedPnlYtd`, `pricingComplete`, `unpricedSymbols[]` |
 | allocation | `total`, `limitWeight` (`0.45` for `SECTOR`, `0.25` for `HOLDING`), `slices[]` (`key`, `label`, `value`, `weight`) |
@@ -410,8 +420,8 @@ Overview behavior:
   `market scope needs instrument identity, which has no source yet (OQ-2)`. The
   backend never guesses a market from a symbol suffix.
 - `riskLevel` given answers `UNAVAILABLE`, `items: []`, `total: 0`, note
-  `risk levels arrive with slice S2`. `riskScore` and `riskLevel` on cards are
-  always `null` until S2 (UI2-Q6 stays open).
+  `risk levels await owner confirmation of the risk score (UI2-Q6)`. `riskScore` and
+  `riskLevel` on cards are always `null` (UI2-Q6 stays open).
 - No matching portfolios: `EMPTY`. Otherwise the status is the worst card status
   (`UNAVAILABLE` > `PARTIAL` > `AVAILABLE`); an `EMPTY` card counts as `AVAILABLE`.
 - Mixed base currencies: `currency` is `null`, `aggregate.value`, `dayChange` and
@@ -457,6 +467,162 @@ Other behavior:
   status: nothing held in the window `EMPTY`; no `null` `AVAILABLE`; some `PARTIAL`;
   every value `null` or no close at all `UNAVAILABLE`.
 
+### Risk, stops, target weights and rebalance (additive, 2026-11-30)
+
+Redesign slice S2 adds the eight operations (seven paths) listed under "Risk and
+stops" above (`PortfolioRiskController`, user `default`). All of them are additive;
+the only change to an existing response is `aggregate.criticalRiskCount` and the
+`riskLevel` filter note of the S1 overview (see "Overview changes" below). The
+requirement source is `docs/spec/proposed/ui-redesign-v2.md`; the choices the
+requirements left open are in
+`docs/product/decisions/2026-11-30-redesign-s2-risk-stops.md`. Rules, thresholds and
+storage are in `domain-and-data.md`; earnings-calendar failure handling is in
+`operations.md`.
+
+Envelope: every response except the stop-level `PUT` and the `DELETE` uses the
+envelope of "Portfolio analytics" above (`status`, `asOf`, `currency`, `notes`; HTTP
+`200`, including `EMPTY` and `UNAVAILABLE`). `currency` is the portfolio
+`baseCurrency`; on `GET /stop-levels/upcoming` it is `null` when the matching
+portfolios use different base currencies (note
+`portfolios use different base currencies`) or when none match. The stop-level `PUT`
+answers one stop item without an envelope; the `DELETE` answers `204` with no body.
+
+Wire rules:
+
+- Fractions (`distance`, `weight`, `target`, `current`, `observed`, `limit`) are ratios
+  at 6 decimals, `HALF_UP`. `gapPp` is in percentage points at 4 decimals and
+  `notionalToClose` is money at 4 decimals. A stop item's `price` is the stored close
+  as received and its `level` is stored at 6 decimals. All are JSON numbers.
+- Missing evidence is an explicit `null` (`price`, `distance`, `riskScore`, `riskLevel`,
+  `symbol`, `observed`, `limit`, `current`, `gapPp`, `direction`, `notionalToClose`,
+  `currency`) with a status and a note or a `skipped` entry; it is never `0` or an
+  estimate. A stop item's `portfolioName`, `type` and `status` and an alert's `action`
+  are always present.
+- `400` (standard error body): a missing or malformed JSON body (message
+  `Malformed or missing request body`), a non-numeric level or weight, a missing
+  `targets`, `limit` outside 1..50 (message `limit must be between 1 and 50`) or not an
+  integer, `pinned` not a boolean, `severity` other than `CRITICAL`, `WARNING` or
+  `INFO` (case-sensitive), `thresholdPp` not a number or outside `0 < thresholdPp <= 100`
+  (message `thresholdPp must be greater than 0 and at most 100`), a non-numeric
+  `portfolioId`.
+- `404`: unknown `portfolioId` (standard error body, message `Portfolio not found: <id>`).
+- `422` (standard error body, messages in the route table above): a stop-level or
+  target-weight rule is broken.
+- Check order: on both `PUT`s `404` comes before `422`; a `PUT .../target-weights` body
+  without `targets` is `400` before any lookup; `rebalance-suggestions` and `upcoming`
+  validate their parameters (`400`) before loading anything.
+
+Per route (fields beyond the envelope):
+
+| Route | Fields |
+|---|---|
+| stop-levels, upcoming | `thresholds` (`atRisk` `0.03`, `near` `0.07`), `items[]` (`portfolioId`, `portfolioName`, `symbol`, `type`, `price`, `level`, `distance`, `status`) |
+| stop-level `PUT` | One item as in the row above, with no envelope |
+| risk-alerts | `riskScore` and `riskLevel` (both always `null`), `policyVersion`, `counts` (`critical`, `warning`, `info`), `items[]` (`code`, `severity`, `title`, `message`, `symbol`, `observed`, `limit`, `action`), `skipped[]` (`symbol`, `rule`, `reason`) |
+| target-weights | `isDefault`, `targets[]` (`key`, `weight`) |
+| rebalance-suggestions | `thresholdPp` (the value used), `items[]` (`key`, `target`, `current`, `gapPp`, `direction`, `notionalToClose`) |
+
+Stop levels:
+
+- `type` is `STOP_LOSS` or `TAKE_PROFIT`; `status` is `BREACHED`, `AT_RISK`, `NEAR`,
+  `SAFE` or `NA`. `distance` is signed: positive means room left before the level.
+  The buckets are in `domain-and-data.md`. A holding without a usable close has `price`
+  and `distance` `null` and status `NA`.
+- There is one item per stored level, so a position with both levels yields two items.
+  Items sort by `distance` ascending (`null` last), then `symbol`, then `STOP_LOSS`
+  before `TAKE_PROFIT`, then `portfolioId`.
+- Status of the list: no item `EMPTY`; every item priced `AVAILABLE`; some priced
+  `PARTIAL`; none priced `UNAVAILABLE`. `asOf` is the observation time of the newest
+  close used, else the request time.
+- `upcoming` cuts the ordered items to `limit` after ordering; `status` and `notes`
+  describe the whole uncut set.
+- Notes written by the backend: `<SYMBOL>: position closed; stored levels ignored` (a
+  stored row whose symbol is no longer an open position; the row is kept, not
+  deleted), `<SYMBOL>: levels are in <CCY>` (the holding's currency differs from the
+  portfolio base; a stop compares instrument prices and needs no FX) and, on
+  `upcoming`, `portfolios use different base currencies`.
+
+Risk alerts. Each alert has these fixed values (`<d>`, `<w>` and `<p>` are percents with
+one decimal, a `.` separator and a `%` prefix, for example `%-21.4`):
+
+| Code | Severity | `symbol` | `observed` | `limit` | `action` | `title` | `message` |
+|---|---|---|---|---|---|---|---|
+| `STOP_BREACHED` | `CRITICAL` | the symbol | distance | `0` | `VIEW_STOP` | `Stop seviyesi aşıldı` | `<SYMBOL> fiyatı zarar durdur seviyesinin altında.` |
+| `STOP_AT_RISK` | `WARNING` | the symbol | distance | `0.03` | `VIEW_STOP` | `Stop seviyesine çok yakın` | `<SYMBOL> zarar durdur seviyesine %<d> uzaklıkta.` |
+| `HOLDING_CONCENTRATION` | `WARNING` | the symbol | weight | `0.25` | `REVIEW` | `Tek varlık yoğunlaşması` | `<SYMBOL> portföyün %<w> kadarını oluşturuyor (sınır %25.0).` |
+| `SECTOR_CONCENTRATION` | `WARNING` | `null` | sector weight | `0.45` | `REVIEW` | `Sektör yoğunlaşması` | `<sector label> sektörü portföyün %<w> kadarını oluşturuyor (sınır %45.0).` |
+| `DEEP_LOSS` | `WARNING` | the symbol | `pnlPct` | `-0.20` | `REVIEW` | `Derin zarar` | `<SYMBOL> maliyetine göre %<p> zararda (sınır %-20.0).` |
+| `UPCOMING_EARNINGS` | `INFO` | the symbol | `null` | `null` | `VIEW_CALENDAR` | `Yaklaşan bilanço` | `<SYMBOL> <yyyy-MM-dd> tarihinde finansal sonuç açıklayacak.` |
+
+- `riskScore` and `riskLevel` are `null` and `policyVersion` is `s2-default-2026-11-30`.
+  `notes` holds the S1 snapshot notes, unfiltered, followed by
+  `risk score awaits owner confirmation (UI2-Q6)`. The snapshot notes are
+  `<SYMBOL>: no price history`, `<SYMBOL>: currency <CCY> differs from base <BASE>; no FX conversion`,
+  `<SYMBOL>: last close <yyyy-MM-dd>`, `dayChange unavailable: <SYMBOL> has no previous close` and
+  `cash is not modelled by the ledger`.
+- `items` sort by severity (`CRITICAL`, `WARNING`, `INFO`), then code in the table
+  order, then `symbol` (`null` last), then `observed` descending (`null` last), then
+  `message`. `severity` filters `items` only; `counts` always count every alert.
+- `skipped[]` lists the rules that could not be evaluated; a skipped rule is never a
+  pass. The codes and reasons are in `domain-and-data.md`. Entries sort by rule
+  (`STOP_BREACHED`, `STOP_AT_RISK`, `HOLDING_CONCENTRATION`, `SECTOR_CONCENTRATION`,
+  `DEEP_LOSS`, `HIGH_BETA`, `LOW_CASH`, `IDLE_CASH`, `UPCOMING_EARNINGS`), then `symbol`
+  (`null` last), then `reason`. `HIGH_BETA`, `LOW_CASH` and `IDLE_CASH` can only appear
+  here; they never raise an alert.
+- Status: no open holdings `EMPTY` (no `items`, no `skipped`, zero `counts`). Otherwise
+  the S1 snapshot status (`AVAILABLE`, `PARTIAL`, `UNAVAILABLE`), lowered from
+  `AVAILABLE` to `PARTIAL` when the earnings fetch failed. The always-skipped
+  `HIGH_BETA` and cash rules do not lower it. `asOf` is the snapshot `asOf`.
+
+Target weights:
+
+- Stored rows: `isDefault` `false`, `targets` ordered by key with `CASH` last, status
+  `AVAILABLE`, `notes` empty. No stored rows: `isDefault` `true`, the default policy
+  of `domain-and-data.md` and the note
+  `default policy: equal weight with a 5% cash target`; with no open holdings
+  `targets` is `[]` and the status is `EMPTY`, and the note is still present.
+- `PUT` replaces every stored row in one transaction and answers like `GET`. Keys are
+  trimmed and upper-cased; a key that is not held is allowed; `CASH` is the cash
+  target. `asOf` is the request time.
+- Reading or writing stored targets makes no price fetch; only the default policy
+  loads prices.
+
+Rebalance suggestions:
+
+- Informational only (X-8): no quantity is computed and no order is created. The
+  existing `POST /portfolio/rebalance-check` is unchanged.
+- `items` has one row per non-cash target key and per open symbol, plus a `CASH` row
+  when a cash target exists. The `target` of a non-cash row is renormalized over the
+  invested part (`domain-and-data.md`). The `CASH` row carries its stored `target`
+  and `null` `current`, `gapPp`, `direction` and `notionalToClose`, and is always
+  last. Other rows sort by `|gapPp|` descending (`null` last), then key.
+- `direction` is `INCREASE`, `REDUCE` or `NONE`; `notionalToClose` is signed money
+  (positive means increase) and is set only for `INCREASE` and `REDUCE`.
+- Status: no open holdings and no stored targets `EMPTY` (`items: []`, notes are the
+  snapshot notes only); open holdings the snapshot status; stored targets but no open
+  holdings `AVAILABLE`. When the open holdings cannot be measured (`snapshot.value` is
+  `null` or not positive) every row has `null` `current`, `gapPp`, `direction` and
+  `notionalToClose`, and `target` is still the renormalized value.
+- Notes written by the backend, besides the S1 snapshot notes:
+  `cash is not modelled by the ledger; holding gaps are measured within the invested part`
+  (it replaces the snapshot note `cash is not modelled by the ledger`) and
+  `nothing is held` (stored targets, no open holdings). `asOf` is the snapshot `asOf`.
+
+Overview changes (S1 route):
+
+- `aggregate.criticalRiskCount` is the number of matching portfolios (all of them, not
+  just the page) with at least one open holding whose `STOP_LOSS` item has status
+  `BREACHED`. It is `0` when no portfolio matches or none is breached, and it is
+  omitted from the JSON only when the overview answers `UNAVAILABLE` for a `market` or
+  `riskLevel` filter, because no portfolio was evaluated. Take-profit levels are not
+  counted.
+- A stop loss without a usable close (status `NA`) is not counted, and `notes` gains
+  `criticalRiskCount: <n> stop level(s) could not be evaluated` (`<n>` over all
+  matching portfolios; appended after the other notes).
+- The `riskLevel` filter still answers `UNAVAILABLE`, now with the note
+  `risk levels await owner confirmation of the risk score (UI2-Q6)`. Card `riskScore`
+  and `riskLevel` stay `null`.
+
 ### Shared contract fixtures
 
 `docs/contracts/fixtures/` holds representative Spring response bodies that both
@@ -465,8 +631,10 @@ response has the same field-path set as the fixture; frontend Vitest parses each
 fixture with a strict schema mirroring the types exported through
 `frontend/src/api/client.ts`. Fixture values
 are test data, not market data. Covered today: portfolio summary, performance,
-enriched positions, the smart report, the backend error body, and the eight
-`redesign-portfolio-*.json` portfolio-analytics responses.
+enriched positions, the smart report, the backend error body, the eight
+`redesign-portfolio-*.json` portfolio-analytics responses, and the S2 responses
+`redesign-stop-levels.json`, `redesign-stop-level.json`, `redesign-risk-alerts.json`,
+`redesign-target-weights.json` and `redesign-rebalance-suggestions.json`.
 
 ### Partial research
 
