@@ -36,6 +36,7 @@ import com.ozkaslibasar.financeproject.domain.service.PortfolioCsvImportService;
 import com.ozkaslibasar.financeproject.domain.service.PortfolioAnalyticsCalculator;
 import com.ozkaslibasar.financeproject.domain.service.PortfolioAnalyticsService;
 import com.ozkaslibasar.financeproject.domain.service.PortfolioLedgerService;
+import com.ozkaslibasar.financeproject.domain.service.PortfolioRiskCalculator;
 import com.ozkaslibasar.financeproject.domain.service.PortfolioSnapshotReader;
 import com.ozkaslibasar.financeproject.domain.service.PortfolioStateService;
 import com.ozkaslibasar.financeproject.domain.service.PriceRefreshService;
@@ -143,6 +144,11 @@ public class DomainConfig {
     @Bean
     public PortfolioAnalyticsCalculator portfolioAnalyticsCalculator(PortfolioLedgerService portfolioLedgerService) {
         return new PortfolioAnalyticsCalculator(portfolioLedgerService);
+    }
+
+    @Bean
+    public PortfolioRiskCalculator portfolioRiskCalculator(PortfolioAnalyticsCalculator calculator) {
+        return new PortfolioRiskCalculator(calculator);
     }
 
     @Bean
