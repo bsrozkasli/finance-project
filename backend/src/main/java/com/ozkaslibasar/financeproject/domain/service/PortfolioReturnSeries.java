@@ -5,6 +5,7 @@ import com.ozkaslibasar.financeproject.domain.model.PortfolioTransaction;
 import com.ozkaslibasar.financeproject.domain.model.PortfolioTransactionAction;
 import com.ozkaslibasar.financeproject.domain.model.analytics.AnalyticsStatus;
 import com.ozkaslibasar.financeproject.domain.model.analytics.CompositionResult;
+import com.ozkaslibasar.financeproject.domain.model.analytics.DailyReturnSeries;
 import com.ozkaslibasar.financeproject.domain.model.analytics.MonthlyReturnsResult;
 import com.ozkaslibasar.financeproject.domain.model.analytics.PriceSeries;
 
@@ -21,6 +22,7 @@ import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.TreeSet;
@@ -117,6 +119,44 @@ final class PortfolioReturnSeries {
                 : available == span ? AnalyticsStatus.AVAILABLE : AnalyticsStatus.PARTIAL;
         return new MonthlyReturnsResult(status, asOf(heldEver, series, base, now), base, allNotes, items,
                 positive, best, worst);
+    }
+
+    DailyReturnSeries dailyReturns(String base, List<PortfolioTransaction> transactions,
+                                   Map<String, PriceSeries> series, LocalDate from, Instant now) {
+        Objects.requireNonNull(from, "from must not be null");
+        List<PortfolioTransaction> active = active(transactions);
+        Set<String> heldEver = heldSymbols(active);
+        Instant asOf = asOf(heldEver, series, base, now);
+        if (heldEver.isEmpty()) {
+            return new DailyReturnSeries(false, null, new TreeMap<>(), asOf, List.of());
+        }
+        LocalDate firstHeld = active.stream()
+                .filter(t -> t.action() == PortfolioTransactionAction.BUY && t.symbol() != null)
+                .map(PortfolioTransaction::tradeDate).min(Comparator.naturalOrder()).orElseThrow();
+        // Without any close the valuation dates are the trade dates alone, and every held one is unpriced.
+        LocalDate last = lastDate(heldEver, series);
+        TreeSet<LocalDate> dates = allDates(active, heldEver, series, last == null ? LocalDate.MAX : last);
+        Map<LocalDate, List<PortfolioHolding>> byDate = ledger.calculateHoldingsByDate(active, List.copyOf(dates));
+        Map<LocalDate, BigDecimal[]> flows = flows(active);
+        TreeMap<LocalDate, BigDecimal> returns = new TreeMap<>();
+        Set<String> notes = new TreeSet<>();
+        Map<String, LocalDate> noClose = new HashMap<>();
+        BigDecimal previousValue = BigDecimal.ZERO;
+        boolean heldPrevious = false;
+        for (LocalDate date : dates) {
+            List<PortfolioHolding> holdings = byDate.get(date);
+            boolean heldNow = !holdings.isEmpty();
+            BigDecimal value = value(holdings, date, series, base);
+            if ((heldNow || heldPrevious) && date.isAfter(from)) {
+                collectUnpriced(holdings, date, series, base, notes, noClose);
+                BigDecimal[] flow = flows.getOrDefault(date, new BigDecimal[]{BigDecimal.ZERO, BigDecimal.ZERO});
+                returns.put(date, dailyReturn(previousValue, value, flow[0], flow[1]));
+            }
+            previousValue = value;
+            heldPrevious = heldNow;
+        }
+        noClose.forEach((symbol, date) -> notes.add(noCloseNote(symbol, date)));
+        return new DailyReturnSeries(true, firstHeld, returns, asOf, List.copyOf(notes));
     }
 
     CompositionResult compositionHistory(String base, List<PortfolioTransaction> transactions,
