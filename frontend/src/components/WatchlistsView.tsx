@@ -9,32 +9,35 @@ import {
   RefreshCw,
   Search,
   Trash2,
+  ArrowDown,
+  ArrowUp,
   TrendingUp,
 } from 'lucide-react';
 import type { WatchlistResearchRow, WatchlistResearchStatus } from '../api/client';
+import { updateWatchlist } from '../api/redesign';
 import { useWatchlistResearchSnapshot } from '../hooks/useWatchlistResearchSnapshot';
-import type { Stock, Watchlist } from '../types';
+import type { CompanyLogoSource, Stock, Watchlist } from '../types';
+import { formatDateTime } from '../utils/formatters';
 import CompanyLogo from './CompanyLogo';
+import WatchlistPerformancePanel from './watchlist/WatchlistPerformancePanel';
+import './watchlist/watchlist.css';
+import StatusPill from './StatusPill';
+import { statusClass, statusLabel } from './sectionStatus';
 
 interface WatchlistsViewProps {
   stocks: Stock[];
+  logoSources?: Record<string, CompanyLogoSource>;
   watchlists: Watchlist[];
   onAddStockToWatchlist: (watchlistId: string, symbol: string) => void | Promise<void>;
   onRemoveStockFromWatchlist: (watchlistId: string, symbol: string) => void | Promise<void>;
   onAddWatchlist: (name: string) => void | Promise<string | void>;
   onOpenTradeModal: (symbol: string) => void;
   onSelectStock: (stock: Stock | null, symbol?: string, name?: string) => void;
+  /** Deletes a whole list; the delete button is only shown when this is provided. */
+  onDeleteWatchlist?: (watchlistId: string) => void | Promise<void>;
+  /** Called after a rename or reorder was saved so the host can refetch its lists. */
+  onWatchlistsChanged?: () => void | Promise<void>;
 }
-
-const statusStyles: Record<WatchlistResearchStatus, { label: string; className: string }> = {
-  OK: { label: 'OK', className: 'border-bull-green/30 bg-bull-green/10 text-bull-green' },
-  STALE: { label: 'Eski veri', className: 'border-warning-amber/30 bg-warning-amber/10 text-warning-amber' },
-  EMPTY: { label: 'Veri yok', className: 'border-outline-variant bg-bg-base text-text-muted' },
-  FAILED: { label: 'Yüklenemedi', className: 'border-bear-red/30 bg-bear-red/10 text-bear-red' },
-  RATE_LIMITED: { label: 'İstek sınırı', className: 'border-warning-amber/30 bg-warning-amber/10 text-warning-amber' },
-  INSUFFICIENT_DATA: { label: 'Yetersiz geçmiş', className: 'border-warning-amber/30 bg-warning-amber/10 text-warning-amber' },
-  PENDING_REFRESH: { label: 'Yenileniyor', className: 'border-primary/30 bg-primary/10 text-primary' },
-};
 
 const formatCurrency = (value: number | null | undefined) => {
   if (value == null || !Number.isFinite(value)) return '—';
@@ -62,29 +65,18 @@ const formatVolume = (value: number | null | undefined) => {
   return new Intl.NumberFormat('en-US', { notation: 'compact', maximumFractionDigits: 1 }).format(value);
 };
 
-const formatDateTime = (value: string | null | undefined) => {
-  if (!value) return '—';
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return '—';
-  return new Intl.DateTimeFormat('tr-TR', {
-    month: 'short',
-    day: 'numeric',
-    hour: '2-digit',
-    minute: '2-digit',
-  }).format(date);
-};
-
-const statusClass = (status: WatchlistResearchStatus) => statusStyles[status]?.className ?? statusStyles.FAILED.className;
-const statusLabel = (status: WatchlistResearchStatus) => statusStyles[status]?.label ?? status;
 
 export default function WatchlistsView({
   stocks,
+  logoSources = {},
   watchlists,
   onAddStockToWatchlist,
   onRemoveStockFromWatchlist,
   onAddWatchlist,
   onOpenTradeModal,
   onSelectStock,
+  onDeleteWatchlist,
+  onWatchlistsChanged,
 }: WatchlistsViewProps) {
   const [activeWatchlistId, setActiveWatchlistId] = useState(watchlists[0]?.id ?? '');
   const [selectedSymbol, setSelectedSymbol] = useState('');
@@ -95,13 +87,25 @@ export default function WatchlistsView({
   const [removingSymbol, setRemovingSymbol] = useState<string | null>(null);
   const [creatingWatchlist, setCreatingWatchlist] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
+  const [nameOverrides, setNameOverrides] = useState<Record<string, string>>({});
+  const [orderOverrides, setOrderOverrides] = useState<Record<string, string[]>>({});
+  const [renaming, setRenaming] = useState(false);
+  const [renameValue, setRenameValue] = useState('');
+  const [confirmingDelete, setConfirmingDelete] = useState(false);
+  const [savingList, setSavingList] = useState(false);
 
   const activeWatchlist = useMemo(
     () => watchlists.find((watchlist) => watchlist.id === activeWatchlistId) ?? watchlists[0] ?? null,
     [watchlists, activeWatchlistId],
   );
 
-  const activeSymbols = activeWatchlist?.symbols ?? [];
+  const activeSymbols = useMemo(() => {
+    const base = activeWatchlist?.symbols ?? [];
+    const order = activeWatchlist ? orderOverrides[activeWatchlist.id] : undefined;
+    if (!order) return base;
+    return [...order.filter((symbol) => base.includes(symbol)), ...base.filter((symbol) => !order.includes(symbol))];
+  }, [activeWatchlist, orderOverrides]);
+  const listName = (watchlist: Watchlist) => nameOverrides[watchlist.id] ?? watchlist.name;
   const activeWatchlistNumericId = activeWatchlist ? Number(activeWatchlist.id) : Number.NaN;
   const {
     snapshot: researchSnapshot,
@@ -194,7 +198,64 @@ export default function WatchlistsView({
       setRemovingSymbol(null);
     }
   };
+  const handleRename = async () => {
+    const name = renameValue.trim();
+    if (!activeWatchlist || !name) return;
+    setSavingList(true);
+    setActionError(null);
+    try {
+      await updateWatchlist(Number(activeWatchlist.id), { name });
+      setNameOverrides((current) => ({ ...current, [activeWatchlist.id]: name }));
+      setRenaming(false);
+      await onWatchlistsChanged?.();
+    } catch (error) {
+      console.error('Failed to rename watchlist', error);
+      setActionError('Liste yeniden adlandırılamadı.');
+    } finally {
+      setSavingList(false);
+    }
+  };
+
+  const handleMove = async (symbol: string, delta: -1 | 1) => {
+    if (!activeWatchlist || savingList) return;
+    const from = activeSymbols.indexOf(symbol);
+    const to = from + delta;
+    if (from < 0 || to < 0 || to >= activeSymbols.length) return;
+    const next = [...activeSymbols];
+    [next[from], next[to]] = [next[to], next[from]];
+    setSavingList(true);
+    setActionError(null);
+    try {
+      await updateWatchlist(Number(activeWatchlist.id), { symbols: next });
+      setOrderOverrides((current) => ({ ...current, [activeWatchlist.id]: next }));
+      await onWatchlistsChanged?.();
+    } catch (error) {
+      console.error('Failed to reorder watchlist', error);
+      setActionError('Sıralama kaydedilemedi.');
+    } finally {
+      setSavingList(false);
+    }
+  };
+
+  const handleDeleteList = async () => {
+    if (!activeWatchlist || !onDeleteWatchlist) return;
+    setSavingList(true);
+    setActionError(null);
+    try {
+      await Promise.resolve(onDeleteWatchlist(activeWatchlist.id));
+      setConfirmingDelete(false);
+      setActiveWatchlistId('');
+    } catch (error) {
+      console.error('Failed to delete watchlist', error);
+      setActionError(`${listName(activeWatchlist)} silinemedi.`);
+    } finally {
+      setSavingList(false);
+    }
+  };
+
   const handleSelectWatchlist = (watchlistId: string) => {
+    setRenaming(false);
+    setConfirmingDelete(false);
     setActiveWatchlistId(watchlistId);
     setSelectedSymbol('');
     setSearchTerm('');
@@ -286,10 +347,44 @@ export default function WatchlistsView({
             >
               {watchlists.map((watchlist) => (
                 <option key={watchlist.id} value={watchlist.id}>
-                  {watchlist.name}
+                  {listName(watchlist)}
                 </option>
               ))}
             </select>
+
+            <div className="mt-3 flex flex-wrap gap-2">
+              {renaming ? (
+                <>
+                  <input
+                    value={renameValue}
+                    onChange={(event) => setRenameValue(event.target.value)}
+                    aria-label="Yeni liste adı"
+                    maxLength={60}
+                    className="min-h-11 min-w-0 flex-1 rounded-lg border border-outline-variant bg-bg-base px-3 py-2 text-sm text-text-primary focus:border-primary focus:outline-none"
+                  />
+                  <button type="button" className="wl-tool" disabled={savingList || !renameValue.trim()} onClick={() => void handleRename()}>Kaydet</button>
+                  <button type="button" className="wl-tool" onClick={() => setRenaming(false)}>Vazgeç</button>
+                </>
+              ) : (
+                <button
+                  type="button"
+                  className="wl-tool"
+                  onClick={() => { setRenameValue(activeWatchlist ? listName(activeWatchlist) : ''); setRenaming(true); }}
+                >
+                  Yeniden adlandır
+                </button>
+              )}
+              {onDeleteWatchlist ? (
+                confirmingDelete ? (
+                  <>
+                    <button type="button" className="wl-tool text-bear-red" disabled={savingList} onClick={() => void handleDeleteList()}>Silmeyi onayla</button>
+                    <button type="button" className="wl-tool" onClick={() => setConfirmingDelete(false)}>Vazgeç</button>
+                  </>
+                ) : (
+                  <button type="button" className="wl-tool" onClick={() => setConfirmingDelete(true)}>Listeyi sil</button>
+                )
+              ) : null}
+            </div>
 
             <div className="mt-4 grid grid-cols-3 gap-2">
               <SummaryTile label="Sembol" value={String(activeSymbols.length)} />
@@ -362,7 +457,7 @@ export default function WatchlistsView({
                       >
                         <div className="flex items-start justify-between gap-3">
                           <div className="flex min-w-0 items-center gap-2">
-                            <CompanyLogo symbol={symbol} logoUrl={stock?.logoUrl} className="h-8 w-8" />
+                            <CompanyLogo symbol={symbol} logoUrl={stock?.logoUrl ?? logoSources[symbol]?.logoUrl} website={stock?.website ?? logoSources[symbol]?.website} className="h-8 w-8" />
                             <div className="min-w-0">
                               <div className="font-data-mono text-sm font-bold text-text-primary">{symbol}</div>
                               <div className="truncate text-xs text-text-muted">
@@ -381,13 +476,33 @@ export default function WatchlistsView({
                           </span>
                         </div>
                       </button>
+                      <div className="flex shrink-0 flex-col border-l border-outline-variant/30">
+                        <button
+                          type="button"
+                          onClick={() => void handleMove(symbol, -1)}
+                          disabled={savingList || activeSymbols.indexOf(symbol) === 0}
+                          aria-label={`${symbol} sembolünü yukarı taşı`}
+                          className="flex min-h-11 min-w-11 flex-1 items-center justify-center text-text-muted hover:text-primary disabled:opacity-40"
+                        >
+                          <ArrowUp className="h-4 w-4" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => void handleMove(symbol, 1)}
+                          disabled={savingList || activeSymbols.indexOf(symbol) === activeSymbols.length - 1}
+                          aria-label={`${symbol} sembolünü aşağı taşı`}
+                          className="flex min-h-11 min-w-11 flex-1 items-center justify-center text-text-muted hover:text-primary disabled:opacity-40"
+                        >
+                          <ArrowDown className="h-4 w-4" />
+                        </button>
+                      </div>
                       <button
                         type="button"
                         onClick={() => void handleRemoveTicker(symbol)}
                         disabled={removingSymbol !== null}
                         aria-label={`${symbol} sembolünü listeden kaldır`}
                         title={`${symbol} sembolünü kaldır`}
-                        className="flex w-10 shrink-0 items-center justify-center border-l border-outline-variant/30 text-text-muted hover:text-bear-red disabled:opacity-50"
+                        className="flex min-h-11 w-11 shrink-0 items-center justify-center border-l border-outline-variant/30 text-text-muted hover:text-bear-red disabled:opacity-50"
                       >
                         {removingSymbol === symbol ? <Loader2 className="h-4 w-4 animate-spin" /> : <Trash2 className="h-4 w-4" />}
                       </button>
@@ -405,7 +520,7 @@ export default function WatchlistsView({
               <div>
                 <div className="text-xs font-label-caps uppercase tracking-wider text-text-muted">Araştırma özeti</div>
                 <h3 className="mt-1 font-headline text-xl font-bold text-text-primary">
-                  {activeWatchlist?.name ?? 'İzleme listesi'} kapsamı
+                  {activeWatchlist ? listName(activeWatchlist) : 'İzleme listesi'} kapsamı
                 </h3>
               </div>
 
@@ -485,7 +600,7 @@ export default function WatchlistsView({
                         >
                           <td className="px-4 py-4">
                             <div className="flex items-center gap-2">
-                              <CompanyLogo symbol={row.symbol} logoUrl={stock?.logoUrl} className="h-8 w-8" />
+                              <CompanyLogo symbol={row.symbol} logoUrl={stock?.logoUrl ?? logoSources[row.symbol]?.logoUrl} website={stock?.website ?? logoSources[row.symbol]?.website} className="h-8 w-8" />
                               <div className="min-w-0">
                                 <div className="font-data-mono font-bold text-text-primary">{row.symbol}</div>
                                 <div className="max-w-40 truncate text-xs text-text-muted">{row.name ?? stock?.name ?? 'Şirket bilgisi yok'}</div>
@@ -521,6 +636,12 @@ export default function WatchlistsView({
             )}
           </section>
 
+          <WatchlistPerformancePanel
+            watchlistId={Number.isFinite(activeWatchlistNumericId) ? activeWatchlistNumericId : null}
+            search={normalizedSearch}
+            refreshKey={activeSymbols.join(',')}
+          />
+
           <SelectedInstrumentPanel
             row={selectedResearchRow}
             stock={selectedStock}
@@ -553,17 +674,6 @@ function SnapshotTile({ icon, label, value }: { icon: React.ReactNode; label: st
       </div>
       <div className="mt-2 truncate font-data-mono text-sm font-bold text-text-primary">{value}</div>
     </div>
-  );
-}
-
-function StatusPill({ status, title }: { status: WatchlistResearchStatus; title?: string }) {
-  return (
-    <span
-      className={`inline-flex rounded-full border px-2 py-1 font-data-mono text-xs font-bold ${statusClass(status)}`}
-      title={title}
-    >
-      {statusLabel(status)}
-    </span>
   );
 }
 
@@ -606,6 +716,11 @@ function SelectedInstrumentPanel({
             <span className="rounded-full border border-outline-variant bg-bg-base px-2 py-1 text-xs text-text-muted">
               Son gözlem {formatDateTime(row?.price.observedAt)}
             </span>
+            {price?.timestamp ? (
+              <span className="rounded-full border border-outline-variant bg-bg-base px-2 py-1 text-xs text-text-muted">
+                Fiyat zamanı {formatDateTime(price.timestamp)}
+              </span>
+            ) : null}
           </div>
         </div>
 

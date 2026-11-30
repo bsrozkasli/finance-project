@@ -1,0 +1,13 @@
+{
+  "status": "AVAILABLE",
+  "asOf": "2026-10-17T10:00:00Z",
+  "currency": "TRY",
+  "notes": ["cash is not modelled by the ledger"],
+  "winners": 1,
+  "losers": 1,
+  "net": 100.5,
+  "items": [
+    {"symbol": "AAPL", "pnl": 150.5, "pnlPct": 0.2},
+    {"symbol": "MSFT", "pnl": -50, "pnlPct": -0.05}
+  ]
+}

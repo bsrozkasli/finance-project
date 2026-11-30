@@ -1,6 +1,10 @@
-import { render, screen, within } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { http, HttpResponse } from 'msw';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { API_BASE_URL } from '../api/config';
+import { server } from '../test/server';
+import { redesignFixtureHandlers } from '../test/redesignHandlers';
 import type { WatchlistResearchSnapshot } from '../api/client';
 import type { Stock, Watchlist } from '../types';
 import { useWatchlistResearchSnapshot } from '../hooks/useWatchlistResearchSnapshot';
@@ -194,6 +198,87 @@ describe('WatchlistsView', () => {
     expect(onAddStockToWatchlist).toHaveBeenCalledWith('1', 'NVDA');
   });
 
+  it('keeps a STALE price, its own timestamp, the stale pill and the message in the detail panel', async () => {
+    const user = userEvent.setup();
+    renderView();
+
+    await user.type(screen.getByPlaceholderText('Sembol ara'), 'msft');
+
+    expect(screen.getByText('MSFT - MSFT Incorporated')).toBeInTheDocument();
+    expect(screen.getAllByText('$320.00').length).toBeGreaterThan(0);
+    // The price's own time is shown apart from the observation time, so an old price never reads as current.
+    expect(screen.getByText('Served stale price')).toBeInTheDocument();
+    expect(screen.getAllByText('Eski veri').length).toBeGreaterThan(0);
+  });
+
+  // Same options as the component's formatter, so the expected string is time-zone independent.
+  const formatLikeTheView = (value: string) => new Intl.DateTimeFormat('tr-TR', {
+    month: 'short',
+    day: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+  }).format(new Date(value));
+
+  const PRICE_TIME = '2026-07-09T07:30:00.000Z';
+  const REQUEST_TIME = '2026-07-09T09:00:00.000Z';
+
+  const mockMsftPriceTimestamp = (timestamp: string | null) => {
+    const base = snapshot.rows.find((row) => row.symbol === 'MSFT')!;
+    mockedUseWatchlistResearchSnapshot.mockReturnValue({
+      snapshot: {
+        ...snapshot,
+        rows: [{
+          ...base,
+          price: { ...base.price, observedAt: REQUEST_TIME, data: { ...base.price.data!, timestamp } },
+        }],
+      },
+      loading: false,
+      error: null,
+      reload: vi.fn(),
+    });
+  };
+
+  it('shows the exact price time in the pill, apart from the request time', () => {
+    mockMsftPriceTimestamp(PRICE_TIME);
+    renderView();
+
+    expect(formatLikeTheView(PRICE_TIME)).not.toEqual(formatLikeTheView(REQUEST_TIME));
+    const pill = screen.getByText(/^Fiyat zamanı /);
+    expect(pill).toHaveTextContent(`Fiyat zamanı ${formatLikeTheView(PRICE_TIME)}`);
+    expect(pill.textContent).not.toContain(formatLikeTheView(REQUEST_TIME));
+    expect(screen.getByText(`Son gözlem ${formatLikeTheView(REQUEST_TIME)}`)).toBeInTheDocument();
+  });
+
+  it('shows no price-time pill when the price has no timestamp', () => {
+    mockMsftPriceTimestamp(null);
+    renderView();
+
+    expect(screen.queryByText(/^Fiyat zamanı /)).not.toBeInTheDocument();
+    expect(screen.getByText(`Son gözlem ${formatLikeTheView(REQUEST_TIME)}`)).toBeInTheDocument();
+  });
+
+  it('shows a dash, never a wrong time, for an invalid price timestamp', () => {
+    mockMsftPriceTimestamp('not-a-date');
+    renderView();
+
+    const pill = screen.getByText(/^Fiyat zamanı /);
+    expect(pill).toHaveTextContent('Fiyat zamanı —');
+    expect(pill.textContent).not.toContain(formatLikeTheView(REQUEST_TIME));
+  });
+
+  it('labels a STALE overall status "Eski veri" in the table row and the detail header', async () => {
+    const user = userEvent.setup();
+    renderView();
+
+    await user.type(screen.getByPlaceholderText('Sembol ara'), 'msft');
+
+    const row = within(screen.getByRole('table')).getByText('MSFT').closest('tr') as HTMLElement;
+    expect(within(row).getAllByText('Eski veri').length).toBeGreaterThan(0);
+    const header = screen.getByText('MSFT - MSFT Incorporated').closest('section') as HTMLElement;
+    // Overall pill and the "Fiyat" source pill, both from the shared vocabulary.
+    expect(within(header).getAllByText('Eski veri').length).toBeGreaterThanOrEqual(2);
+  });
+
   it('removes a symbol and refreshes the research snapshot', async () => {
     const user = userEvent.setup();
     const reload = vi.fn();
@@ -221,5 +306,51 @@ describe('WatchlistsView', () => {
 
     expect(screen.getByText('AAPL kaldırılamadı.')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'AAPL sembolünü listeden kaldır' })).toBeInTheDocument();
+  });
+
+  it('shows Veri alınamadı for the performance panel while the endpoint has no data', async () => {
+    renderView();
+
+    const panel = screen.getByRole('region', { name: 'Liste performansı' });
+    expect(await within(panel).findByText('Veri alınamadı')).toBeInTheDocument();
+    expect(within(panel).queryByRole('table')).not.toBeInTheDocument();
+  });
+
+  it('renders averages, breadth, table and heatmap from /watchlists/{id}/performance', async () => {
+    server.use(...redesignFixtureHandlers());
+    const user = userEvent.setup();
+    renderView();
+
+    const panel = screen.getByRole('region', { name: 'Liste performansı' });
+    const table = await within(panel).findByRole('table', { name: 'Liste getiri tablosu' });
+    expect(within(table).getByText('HS1')).toBeInTheDocument();
+    expect(within(table).getAllByText('+1.00%').length).toBeGreaterThan(0);
+    expect(within(panel).getByText('1A en iyi')).toBeInTheDocument();
+    expect(within(panel).getByRole('img', { name: 'HS1 3 aylık fiyat eğilimi' })).toBeInTheDocument();
+
+    await user.click(within(panel).getByRole('button', { name: 'Isı haritası' }));
+    expect(within(panel).getByRole('list', { name: /Isı haritası/ })).toBeInTheDocument();
+    expect(within(panel).queryByRole('table')).not.toBeInTheDocument();
+  });
+
+  it('renames a list and reorders symbols through PUT /watchlists/{id}', async () => {
+    const bodies: unknown[] = [];
+    server.use(http.put(`${API_BASE_URL}/watchlists/:id`, async ({ request }) => {
+      bodies.push(await request.json());
+      return new HttpResponse(null, { status: 200 });
+    }));
+    const user = userEvent.setup();
+    renderView();
+
+    await user.click(screen.getByRole('button', { name: 'Yeniden adlandır' }));
+    const input = screen.getByRole('textbox', { name: 'Yeni liste adı' });
+    await user.clear(input);
+    await user.type(input, 'Büyüme');
+    await user.click(screen.getByRole('button', { name: 'Kaydet' }));
+    await waitFor(() => expect(bodies).toContainEqual({ name: 'Büyüme' }));
+    expect(await screen.findByRole('heading', { name: 'Büyüme kapsamı' })).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: 'AAPL sembolünü aşağı taşı' }));
+    await waitFor(() => expect(bodies).toContainEqual({ symbols: ['MSFT', 'AAPL'] }));
   });
 });

@@ -1,0 +1,11 @@
+{
+  "status": "AVAILABLE",
+  "asOf": "2026-10-17T10:00:00Z",
+  "currency": "TRY",
+  "notes": ["test note"],
+  "dates": ["2026-10-09", "2026-10-16"],
+  "series": [
+    {"key": "AAPL", "values": [1000, 1100.5]},
+    {"key": "OTHERS", "values": [0, null]}
+  ]
+}

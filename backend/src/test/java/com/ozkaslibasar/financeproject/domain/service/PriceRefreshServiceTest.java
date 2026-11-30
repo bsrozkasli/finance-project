@@ -1,6 +1,7 @@
 package com.ozkaslibasar.financeproject.domain.service;
 
 import com.ozkaslibasar.financeproject.domain.model.PriceHistory;
+import com.ozkaslibasar.financeproject.domain.model.PriceLookup;
 import com.ozkaslibasar.financeproject.domain.port.outbound.FinancialDataPort;
 import com.ozkaslibasar.financeproject.domain.port.outbound.PriceRepositoryPort;
 import org.junit.jupiter.api.Test;
@@ -334,7 +335,8 @@ class PriceRefreshServiceTest {
 
     @Test
     void shouldReturnLocalHistoryWhenProviderReturnsNullOrEmptyDuringStaleRefresh() {
-        PriceRefreshService service = new PriceRefreshService(priceRepository, financialDataPort);
+        MutableClock clock = new MutableClock();
+        PriceRefreshService service = new PriceRefreshService(priceRepository, financialDataPort, clock);
         Instant stale = Instant.now().minus(Duration.ofDays(3));
         List<PriceHistory> local = List.of(price("AAPL", "100", stale));
 
@@ -345,6 +347,7 @@ class PriceRefreshServiceTest {
         assertThat(nullResult).containsExactlyElementsOf(local);
 
         when(financialDataPort.fetchPriceHistory("AAPL", "1d", "1mo")).thenReturn(List.of());
+        clock.advance(Duration.ofMinutes(11));
         List<PriceHistory> emptyResult = service.getFreshHistory("AAPL", "1d", "1mo");
         assertThat(emptyResult).containsExactlyElementsOf(local);
 
@@ -482,6 +485,231 @@ class PriceRefreshServiceTest {
         assertThat(toCaptor.getValue()).isBeforeOrEqualTo(after.plusSeconds(2));
 
         org.mockito.Mockito.clearInvocations(priceRepository, financialDataPort);
+    }
+
+    // ---- lookupFreshLatest: the price together with how it was obtained ----
+
+    private PriceRefreshService lookupService(PriceHistory stored) {
+        when(priceRepository.findLatestByAssetId("AAPL")).thenReturn(Optional.ofNullable(stored));
+        return new PriceRefreshService(priceRepository, financialDataPort);
+    }
+
+    @Test
+    void lookupReportsFreshWhenTheProviderReturnsAMatchingRow() {
+        PriceHistory stored = price("AAPL", "100", Instant.now().minusSeconds(3600));
+        PriceHistory fetched = price("AAPL", "111", Instant.now());
+        PriceRefreshService service = lookupService(stored);
+        when(financialDataPort.fetchPriceHistory("AAPL", "1d", "5d")).thenReturn(List.of(fetched));
+
+        PriceLookup result = service.lookupFreshLatest("aapl");
+
+        assertThat(result.origin()).isEqualTo(PriceLookup.Origin.FRESH);
+        assertThat(result.price()).contains(fetched);
+        verify(priceRepository).saveAll(List.of(fetched));
+    }
+
+    @Test
+    void lookupReportsFreshWithNoStoredPrice() {
+        PriceHistory fetched = price("AAPL", "111", Instant.now());
+        PriceRefreshService service = lookupService(null);
+        when(financialDataPort.fetchPriceHistory("AAPL", "1d", "5d")).thenReturn(List.of(fetched));
+
+        PriceLookup result = service.lookupFreshLatest("AAPL");
+
+        assertThat(result.origin()).isEqualTo(PriceLookup.Origin.FRESH);
+        assertThat(result.price()).contains(fetched);
+    }
+
+    @Test
+    void lookupStillReportsFreshWhenTheStoredRowIsNewerThanTheFetchedOne() {
+        PriceHistory stored = price("AAPL", "120", Instant.now());
+        PriceHistory fetched = price("AAPL", "111", Instant.now().minusSeconds(86400));
+        PriceRefreshService service = lookupService(stored);
+        when(financialDataPort.fetchPriceHistory("AAPL", "1d", "5d")).thenReturn(List.of(fetched));
+
+        PriceLookup result = service.lookupFreshLatest("AAPL");
+
+        assertThat(result.origin()).isEqualTo(PriceLookup.Origin.FRESH);
+        assertThat(result.price()).contains(stored);
+    }
+
+    @Test
+    void lookupReportsStoredRefreshFailedWhenTheProviderThrows() {
+        PriceHistory stored = price("AAPL", "100", Instant.now().minusSeconds(3600));
+        PriceRefreshService service = lookupService(stored);
+        // The message deliberately reads like "no data": classification must not look at message text.
+        when(financialDataPort.fetchPriceHistory("AAPL", "1d", "5d"))
+                .thenThrow(new IllegalStateException("No data returned"));
+
+        PriceLookup result = service.lookupFreshLatest("AAPL");
+
+        assertThat(result.origin()).isEqualTo(PriceLookup.Origin.STORED_REFRESH_FAILED);
+        assertThat(result.price()).contains(stored);
+        verify(priceRepository, never()).saveAll(any());
+    }
+
+    @Test
+    void lookupReportsStoredRefreshEmptyWhenTheProviderReturnsNullOrNothing() {
+        PriceHistory stored = price("AAPL", "100", Instant.now().minusSeconds(3600));
+        PriceRefreshService service = lookupService(stored);
+
+        when(financialDataPort.fetchPriceHistory("AAPL", "1d", "5d")).thenReturn(null);
+        PriceLookup nullResult = service.lookupFreshLatest("AAPL");
+        when(financialDataPort.fetchPriceHistory("AAPL", "1d", "5d")).thenReturn(List.of());
+        PriceLookup emptyResult = service.lookupFreshLatest("AAPL");
+
+        assertThat(nullResult.origin()).isEqualTo(PriceLookup.Origin.STORED_REFRESH_EMPTY);
+        assertThat(nullResult.price()).contains(stored);
+        assertThat(emptyResult.origin()).isEqualTo(PriceLookup.Origin.STORED_REFRESH_EMPTY);
+        assertThat(emptyResult.price()).contains(stored);
+    }
+
+    @Test
+    void lookupCountsRowsForAnotherSymbolAsEmptyAndKeepsTheStoredPrice() {
+        PriceHistory stored = price("AAPL", "100", Instant.now().minusSeconds(3600));
+        PriceRefreshService service = lookupService(stored);
+        when(financialDataPort.fetchPriceHistory("AAPL", "1d", "5d"))
+                .thenReturn(List.of(price("MSFT", "400", Instant.now())));
+
+        PriceLookup result = service.lookupFreshLatest("AAPL");
+
+        assertThat(result.origin()).isEqualTo(PriceLookup.Origin.STORED_REFRESH_EMPTY);
+        assertThat(result.price()).contains(stored);
+        verify(priceRepository, never()).saveAll(any());
+    }
+
+    @Test
+    void lookupReportsNoneRefreshFailedWhenNothingIsStoredAndTheProviderThrows() {
+        PriceRefreshService service = lookupService(null);
+        when(financialDataPort.fetchPriceHistory("AAPL", "1d", "5d")).thenThrow(new IllegalStateException("boom"));
+
+        PriceLookup result = service.lookupFreshLatest("AAPL");
+
+        assertThat(result.origin()).isEqualTo(PriceLookup.Origin.NONE_REFRESH_FAILED);
+        assertThat(result.price()).isEmpty();
+    }
+
+    @Test
+    void lookupReportsNoneRefreshEmptyWhenNothingIsStoredAndTheProviderReturnsNothing() {
+        PriceRefreshService service = lookupService(null);
+        when(financialDataPort.fetchPriceHistory("AAPL", "1d", "5d")).thenReturn(List.of());
+
+        PriceLookup result = service.lookupFreshLatest("AAPL");
+
+        assertThat(result.origin()).isEqualTo(PriceLookup.Origin.NONE_REFRESH_EMPTY);
+        assertThat(result.price()).isEmpty();
+    }
+
+    @Test
+    void lookupCountsRowsForAnotherSymbolAsEmptyWhenNothingIsStored() {
+        PriceRefreshService service = lookupService(null);
+        when(financialDataPort.fetchPriceHistory("AAPL", "1d", "5d"))
+                .thenReturn(List.of(price("MSFT", "400", Instant.now())));
+
+        PriceLookup result = service.lookupFreshLatest("AAPL");
+
+        assertThat(result.origin()).isEqualTo(PriceLookup.Origin.NONE_REFRESH_EMPTY);
+        assertThat(result.price()).isEmpty();
+        verify(priceRepository, never()).saveAll(any());
+    }
+
+    @Test
+    void lookupRejectsABlankSymbolBeforeAnyPortCall() {
+        PriceRefreshService service = new PriceRefreshService(priceRepository, financialDataPort);
+
+        assertThatThrownBy(() -> service.lookupFreshLatest(" "))
+                .isInstanceOf(IllegalArgumentException.class);
+        verifyNoInteractions(priceRepository, financialDataPort);
+    }
+
+    // ---- refresh-attempt memo: at most one provider call per (symbol, interval, range) per 10 minutes ----
+
+    private static final class MutableClock extends java.time.Clock {
+        private Instant now = Instant.parse("2026-10-30T12:00:00Z");
+
+        void advance(Duration d) {
+            now = now.plus(d);
+        }
+
+        @Override
+        public java.time.ZoneId getZone() {
+            return ZoneOffset.UTC;
+        }
+
+        @Override
+        public java.time.Clock withZone(java.time.ZoneId zone) {
+            return this;
+        }
+
+        @Override
+        public Instant instant() {
+            return now;
+        }
+    }
+
+    @Test
+    void secondHistoryCallWithinTenMinutesSkipsTheProvider() {
+        MutableClock clock = new MutableClock();
+        PriceRefreshService service = new PriceRefreshService(priceRepository, financialDataPort, clock);
+        when(financialDataPort.fetchPriceHistory("AAPL", "1d", "3mo")).thenReturn(List.of());
+
+        service.getFreshHistory("AAPL", "1d", "3mo");
+        clock.advance(Duration.ofMinutes(9));
+        service.getFreshHistory("AAPL", "1d", "3mo");
+
+        verify(financialDataPort, times(1)).fetchPriceHistory("AAPL", "1d", "3mo");
+    }
+
+    @Test
+    void historyCallAfterTenMinutesRefreshesAgain() {
+        MutableClock clock = new MutableClock();
+        PriceRefreshService service = new PriceRefreshService(priceRepository, financialDataPort, clock);
+        when(financialDataPort.fetchPriceHistory("AAPL", "1d", "3mo")).thenReturn(List.of());
+
+        service.getFreshHistory("AAPL", "1d", "3mo");
+        clock.advance(Duration.ofMinutes(10));
+        service.getFreshHistory("AAPL", "1d", "3mo");
+
+        verify(financialDataPort, times(2)).fetchPriceHistory("AAPL", "1d", "3mo");
+    }
+
+    @Test
+    void failedAttemptIsMemoizedToo() {
+        MutableClock clock = new MutableClock();
+        PriceRefreshService service = new PriceRefreshService(priceRepository, financialDataPort, clock);
+        when(financialDataPort.fetchPriceHistory("AAPL", "1d", "3mo")).thenThrow(new RuntimeException("down"));
+
+        service.getFreshHistory("AAPL", "1d", "3mo");
+        service.getFreshHistory("AAPL", "1d", "3mo");
+
+        verify(financialDataPort, times(1)).fetchPriceHistory("AAPL", "1d", "3mo");
+    }
+
+    @Test
+    void differentRangeIsADifferentMemoKey() {
+        MutableClock clock = new MutableClock();
+        PriceRefreshService service = new PriceRefreshService(priceRepository, financialDataPort, clock);
+        when(financialDataPort.fetchPriceHistory(any(), any(), any())).thenReturn(List.of());
+
+        service.getFreshHistory("AAPL", "1d", "3mo");
+        service.getFreshHistory("AAPL", "1d", "6mo");
+
+        verify(financialDataPort, times(1)).fetchPriceHistory("AAPL", "1d", "3mo");
+        verify(financialDataPort, times(1)).fetchPriceHistory("AAPL", "1d", "6mo");
+    }
+
+    @Test
+    void memoizedHistoryCallReturnsStoredRows() {
+        MutableClock clock = new MutableClock();
+        PriceRefreshService service = new PriceRefreshService(priceRepository, financialDataPort, clock);
+        PriceHistory stored = price("AAPL", "100", Instant.now().minus(Duration.ofDays(2)));
+        when(priceRepository.findByAssetIdAndPeriod(eq("AAPL"), any(Instant.class), any(Instant.class)))
+                .thenReturn(List.of(stored));
+        when(financialDataPort.fetchPriceHistory("AAPL", "1d", "3mo")).thenReturn(List.of());
+
+        service.getFreshHistory("AAPL", "1d", "3mo");
+
+        assertThat(service.getFreshHistory("AAPL", "1d", "3mo")).containsExactly(stored);
     }
 
     private PriceHistory price(String symbol, String close, Instant timestamp) {

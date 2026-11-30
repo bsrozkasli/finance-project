@@ -5,6 +5,7 @@ import type { Holding, Stock } from '../types';
 import { useSmartReport } from '../hooks/useSmartReport';
 import { useBacktest } from '../hooks/useBacktest';
 import { valuePortfolio } from '../utils/portfolioValuation';
+import ReportsCenter from './reports/ReportsCenter';
 
 interface AiReportsViewProps {
   holdings: Holding[];
@@ -37,6 +38,8 @@ export default function AiReportsView({ holdings, stocks }: AiReportsViewProps) 
           <p className="text-text-secondary mt-2">Mevcut sembol raporları ve geçmiş senaryolar. Sonuçlar yatırım kararı yerine geçmez.</p>
         </div>
 
+        <ReportsCenter />
+
         <div className="grid grid-cols-1 lg:grid-cols-[1fr_300px] gap-5">
           <section className="rounded-md border border-outline-variant bg-bg-card p-5 md:p-7" aria-labelledby="smart-report-title">
             <div className="flex flex-wrap gap-4 items-start justify-between">
@@ -56,7 +59,9 @@ export default function AiReportsView({ holdings, stocks }: AiReportsViewProps) 
                     <div className="rounded-md border border-outline-variant bg-bg-base p-5">
                       <p className="text-xs uppercase tracking-wider text-text-muted">Backend rapor puanı</p>
                       <div className="font-data-mono text-3xl font-bold mt-2">{formatMetric(report.overallScore, ' / 100')}</div>
-                      <p className="text-sm text-text-secondary mt-2">{report.grade} · {report.recommendation}</p>
+                      <p className="text-sm text-text-secondary mt-2">{report.grade && report.recommendation
+                        ? `${report.grade} · ${report.recommendation}`
+                        : 'Kısmi veri: genel değerlendirme için yeterli kanıt yok.'}</p>
                     </div>
                     <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
                       {Object.entries(report.breakdown ?? {}).map(([key, value]) => <div key={key} className="rounded-lg border border-outline-variant p-3"><div className="text-xs text-text-muted break-all">{key}</div><div className="font-data-mono text-lg mt-1">{formatMetric(value)}</div></div>)}
