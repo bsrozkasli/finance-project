@@ -205,12 +205,19 @@ describe('redesign endpoint functions', () => {
   });
 });
 
-// Shared backend fixtures (docs/contracts/fixtures) parsed with the S1 zod schemas. Strict on the top
-// level so a field the backend adds without the schema declaring it fails here; nested objects are
+// Shared backend fixtures (docs/contracts/fixtures) parsed with the S1 and S2 zod schemas. Strict on the
+// top level so a field the backend adds without the schema declaring it fails here; nested objects are
 // non-strict (zod only applies .strict() to the object it is called on).
-describe('S1 backend fixtures', () => {
+describe('S1 and S2 backend fixtures', () => {
   it('overview fixture parses strictly', () => {
     expect(() => schemas.PortfolioOverviewSchema.strict().parse(loadContractFixture('redesign-portfolio-overview.json'))).not.toThrow();
+  });
+
+  it('overview fixture carries the S2 critical risk count and keeps the card risk fields null', () => {
+    const overview = schemas.PortfolioOverviewSchema.strict().parse(loadContractFixture('redesign-portfolio-overview.json'));
+    expect(overview.aggregate.criticalRiskCount).toBe(1);
+    expect(overview.items[0].riskScore).toBeNull();
+    expect(overview.items[0].riskLevel).toBeNull();
   });
 
   it('pin fixture parses strictly', () => {
@@ -239,5 +246,38 @@ describe('S1 backend fixtures', () => {
 
   it('composition-history fixture parses strictly', () => {
     expect(() => schemas.CompositionHistorySchema.strict().parse(loadContractFixture('redesign-portfolio-composition-history.json'))).not.toThrow();
+  });
+
+  it('stop-levels fixture parses strictly and keeps an unpriced level as null', () => {
+    const stopLevels = schemas.StopLevelsSchema.strict().parse(loadContractFixture('redesign-stop-levels.json'));
+    const unpriced = stopLevels.items.find((item) => item.status === 'NA');
+    expect(unpriced?.price).toBeNull();
+    expect(unpriced?.distance).toBeNull();
+    expect(stopLevels.thresholds).toEqual({ atRisk: 0.03, near: 0.07 });
+  });
+
+  it('stop-level fixture parses strictly', () => {
+    expect(() => schemas.StopLevelSchema.strict().parse(loadContractFixture('redesign-stop-level.json'))).not.toThrow();
+  });
+
+  it('risk-alerts fixture parses strictly and keeps the unconfirmed score null', () => {
+    const alerts = schemas.RiskAlertsSchema.strict().parse(loadContractFixture('redesign-risk-alerts.json'));
+    expect(alerts.riskScore).toBeNull();
+    expect(alerts.riskLevel).toBeNull();
+    expect(alerts.policyVersion).toBe('s2-default-2026-11-30');
+    expect(alerts.items.map((alert) => alert.severity)).toEqual(['CRITICAL', 'WARNING', 'INFO']);
+    expect(alerts.skipped?.[0]).toMatchObject({ symbol: null, rule: 'HIGH_BETA' });
+  });
+
+  it('target-weights fixture parses strictly', () => {
+    const targets = schemas.TargetWeightsSchema.strict().parse(loadContractFixture('redesign-target-weights.json'));
+    expect(targets.isDefault).toBe(true);
+    expect(targets.targets.at(-1)).toEqual({ key: 'CASH', weight: 0.05 });
+  });
+
+  it('rebalance-suggestions fixture parses strictly and keeps the cash row null', () => {
+    const rebalance = schemas.RebalanceSuggestionsSchema.strict().parse(loadContractFixture('redesign-rebalance-suggestions.json'));
+    const cash = rebalance.items.find((item) => item.key === 'CASH');
+    expect(cash).toMatchObject({ current: null, gapPp: null, direction: null, notionalToClose: null });
   });
 });

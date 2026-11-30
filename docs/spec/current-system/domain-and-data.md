@@ -205,7 +205,9 @@ ports with in-memory state.
 
 `PortfolioAnalyticsService` loads inputs through ports; `PortfolioAnalyticsCalculator`
 (which constructs `PortfolioReturnSeries`) holds the pure math. The service,
-calculator and ledger are registered in `DomainConfig`. Wire shapes are in
+calculator and ledger are registered in `DomainConfig`. Snapshot loading (daily closes
+and asset metadata) lives in `PortfolioSnapshotReader`, shared with the S2 risk use
+case (see "Risk, stops, target weights and rebalance"). Wire shapes are in
 `contracts.md`; the choices the requirements left open are in
 `docs/product/decisions/2026-10-30-redesign-s1-portfolio-analytics.md`.
 
@@ -293,6 +295,161 @@ calculator and ledger are registered in `DomainConfig`. Wire shapes are in
   and the `portfolios.pinned` column (`V13`); the `Portfolio` record and the existing
   portfolio endpoints are unchanged. Setting the state is idempotent and answers
   not-found for a portfolio that is not the default user's.
+
+### Risk, stops, target weights and rebalance (redesign S2, 2026-11-30)
+
+`PortfolioRiskService` loads inputs through ports (`PortfolioPort`, `PortfolioPinPort`,
+`StopLevelPort`, `TargetWeightPort`, `MarketCalendarPort`) and
+`PortfolioSnapshotReader`; `PortfolioRiskCalculator` holds the pure rules (no ports and
+no clock: today's date and the request instant are parameters). The reader,
+calculator and service are registered in `DomainConfig`. A broken stop-level or
+target-weight rule raises the framework-free `PortfolioRuleViolationException`, which
+`GlobalExceptionHandler` maps to `422`. Wire shapes are in `contracts.md`; the
+choices the requirements left open are in
+`docs/product/decisions/2026-11-30-redesign-s2-risk-stops.md`.
+
+- **Shared valuation path.** `PortfolioSnapshotReader` holds the snapshot loading that
+  S1 kept inside `PortfolioAnalyticsService`: the ledger holdings
+  (`calculateHoldings`), a per-request series loader (one
+  `PriceRefreshService.getFreshHistory(symbol, "1d", "3mo")` fetch per distinct symbol;
+  a thrown exception is an empty series) and the asset-metadata lookup for names and
+  sectors. S1 and S2 both value holdings through it, so the S1 allocation, the S2
+  alerts and the rebalance weights agree. The extraction changed no S1 behavior.
+  `GET /stop-levels/upcoming` and the overview share one loader across portfolios.
+- **Tables (`V14`).** Rows are read and written through `StopLevelPort`
+  (`StopLevelRepositoryAdapter`: upsert by `INSERT ... ON CONFLICT`, idempotent delete,
+  one query for many portfolios) and `TargetWeightPort` (`TargetWeightRepositoryAdapter`:
+  `replace` is a delete then insert in one transaction, so a rejected row keeps the
+  old set). Both use `JdbcTemplate`. Symbols and keys are stored trimmed and
+  upper-cased. A row is not deleted when its position closes.
+
+| Table | Columns | Constraints |
+|---|---|---|
+| `portfolio_stop_levels` | `portfolio_id BIGINT`, `symbol VARCHAR(32)`, `stop_loss NUMERIC(19,6)` and `take_profit NUMERIC(19,6)` (both nullable), `updated_at TIMESTAMP` (default now) | primary key `(portfolio_id, symbol)`; foreign key to `portfolios(id)` `ON DELETE CASCADE`; each level `> 0` when set; at least one level set |
+| `portfolio_target_weights` | `portfolio_id BIGINT`, `target_key VARCHAR(32)`, `weight NUMERIC(9,6)`, `updated_at TIMESTAMP` (default now) | primary key `(portfolio_id, target_key)`; foreign key to `portfolios(id)` `ON DELETE CASCADE`; `weight` between 0 and 1 |
+
+- **Stop price.** The newest close of the holding's own daily series (the series S1
+  values it with). It is an instrument price, so a holding in a currency other than
+  the portfolio base still gets a price and a distance; the response adds
+  `<SYMBOL>: levels are in <CCY>`. An empty series, or a newest close that is not
+  positive, gives `price` and `distance` `null` and status `NA`.
+- **Stop distance.** `STOP_LOSS`: `d = (price - level) / price`. `TAKE_PROFIT`:
+  `d = (level - price) / price`. Rounded to 6 decimals; positive means room left. The
+  bucket is decided on the rounded `d`:
+
+| `d` | Status |
+|---|---|
+| `d <= 0` | `BREACHED` |
+| `0 < d < 0.03` | `AT_RISK` |
+| `0.03 <= d < 0.07` | `NEAR` |
+| `d >= 0.07` | `SAFE` |
+| no price | `NA` |
+
+- **Open positions only.** A stored row whose symbol is not an open holding
+  (`ledger.calculateHoldings`) yields no item and the note
+  `<SYMBOL>: position closed; stored levels ignored`. One item is produced per stored
+  level. The list status is `EMPTY` with no item, `AVAILABLE` when every item has a
+  price, `PARTIAL` when some do, `UNAVAILABLE` when none does.
+- **Stop writes.** The symbol is trimmed and upper-cased. `PUT` replaces both levels (a
+  `null` or absent field clears that level) and checks in order: at least one level
+  (`at least one level is required`), each level positive after rounding to 6 decimals
+  (`levels must be positive`), then an open position for the symbol
+  (`no open position for <SYMBOL>`). It values the whole portfolio to do so, upserts
+  the row and answers with the item computed from it: the `STOP_LOSS` item when a stop
+  loss is set, otherwise the `TAKE_PROFIT` item. `DELETE` removes the row, succeeds when
+  none exists and does not check that the symbol is held.
+- **Upcoming stops.** `pinned=true` keeps the pinned portfolios (`PortfolioPinPort`);
+  `pinned=false` keeps every portfolio of the user. Items of all matching portfolios are
+  ordered together and then cut to `limit`; the status and notes are computed over the
+  uncut set. `currency` is the common base currency, or `null` when the portfolios use
+  different ones (note `portfolios use different base currencies`) or none match.
+- **Risk rule set.** Inputs are the S1 snapshot, the stored stop levels, the sector per
+  symbol (`PortfolioSnapshotReader.assetInfo`, the source of the S1 sector allocation)
+  and the earnings dates. Take-profit levels never raise an alert. With no open holding
+  the result is `EMPTY` and no rule runs.
+
+| Code | Severity | Raised when |
+|---|---|---|
+| `STOP_BREACHED` | `CRITICAL` | a `STOP_LOSS` item has status `BREACHED` |
+| `STOP_AT_RISK` | `WARNING` | a `STOP_LOSS` item has status `AT_RISK` |
+| `HOLDING_CONCENTRATION` | `WARNING` | a holding's weight in the S1 `HOLDING` allocation is `> 0.25` |
+| `SECTOR_CONCENTRATION` | `WARNING` | a sector's weight in the S1 `SECTOR` allocation is `> 0.45`; never for `UNCLASSIFIED` |
+| `DEEP_LOSS` | `WARNING` | a priced holding's `pnlPct` is `< -0.20` |
+| `UPCOMING_EARNINGS` | `INFO` | an earnings date falls in `[today, today + 7 days]` (UTC dates from the clock) |
+
+- **Skipped rules.** A rule without evidence is reported in `skipped[]` (`symbol`,
+  `rule`, `reason`), never passed:
+
+| Rule | `symbol` | `reason` | Added when |
+|---|---|---|---|
+| `HIGH_BETA` | `null` | `no benchmark series has an approved source (UI2-Q8)` | always while a holding is open; the beta proxy in `RiskMetricsCalculator` has no benchmark and is not used |
+| `LOW_CASH`, `IDLE_CASH` | `null` | `cash is not modelled by the ledger` | always while a holding is open (one entry each) |
+| `STOP_BREACHED` | the symbol | `no price` | the holding's `STOP_LOSS` item has status `NA` |
+| `DEEP_LOSS` | the symbol | `no price` | the holding is unpriced under the S1 rule (no price history, or a currency other than the base) |
+| `DEEP_LOSS` | the symbol | `no cost basis` | the holding is priced but its `pnlPct` is `null` (zero cost basis) |
+| `HOLDING_CONCENTRATION`, `SECTOR_CONCENTRATION` | `null` | `portfolio not fully priced` | the snapshot `value` is `null` |
+| `SECTOR_CONCENTRATION` | the symbol | `no sector` | the snapshot is fully priced and the holding has no sector |
+| `UPCOMING_EARNINGS` | `null` | `earnings calendar unavailable` | the earnings fetch failed |
+
+- **Alert status and policy.** With open holdings the status is the snapshot status,
+  lowered from `AVAILABLE` to `PARTIAL` when the earnings fetch failed. The permanent
+  gaps (`HIGH_BETA`, `LOW_CASH`, `IDLE_CASH`) do not lower it. `riskScore` and
+  `riskLevel` are `null` while UI2-Q6 is open. `policyVersion` is
+  `s2-default-2026-11-30`.
+- **Earnings fetch.** `PortfolioRiskService` asks `MarketCalendarPort.fetchEarningsResult`
+  for the distinct open symbols, sorted; nothing is asked when no holding is open. An
+  `OK` outcome supplies the events, `EMPTY` means nothing is due, and every other
+  outcome (`FAILED`, `RATE_LIMITED`, `INSUFFICIENT_DATA`), a `null` answer or a thrown
+  `RuntimeException` counts as a failed fetch: the rule is skipped and never read as
+  "no earnings". The port's default `fetchEarningsResult` wraps `fetchEarnings`, so it
+  can only report `OK` or `EMPTY`; `DataServiceMarketCalendarAdapter` overrides it (see
+  `operations.md`). Events of symbols that are not open, or with a missing or non-ISO
+  date, are ignored; symbols match case-insensitively. One alert is raised per symbol,
+  for its earliest date in the window.
+- **Default targets.** With no stored row, each open holding (sorted by symbol) gets
+  `0.95 / n` rounded to 6 decimals (`HALF_UP`) and `CASH` gets `0.05`; the rounded
+  weights are not forced to sum to 1. With no open holding there are no targets and the
+  status is `EMPTY`. Stored rows are returned as they are, ordered by key with `CASH`
+  last.
+- **Target validation (`PUT`).** The checks run in this order, each over the whole
+  list, and the first failure answers `422` with its message:
+  1. no targets: `targets must not be empty`;
+  2. a key that is blank after trimming, longer than 32 characters or a `null` entry:
+     `invalid key`;
+  3. a repeated key after trimming and upper-casing: `duplicate key <KEY>`;
+  4. a weight that is `null`, below 0 or above 1: `weight out of range for <KEY>`;
+  5. the weights, rounded to 6 decimals, do not sum to 1 within 0.0001 (inclusive):
+     `weights must sum to 1`.
+
+  Keys that are not held are allowed. Weights are stored at 6 decimals.
+- **Rebalance math.** Without a cash model, current weights are fractions of the
+  holdings value (`snapshot.value`). The targets are the stored rows, else the default
+  policy. Let `S` be the sum of the non-cash targets. Each non-cash target is
+  renormalized over the invested part, `t' = t / S` (6 decimals; every `t'` is 0 when
+  `S = 0`; a held symbol without a target has `t' = 0`). The `CASH` key keeps its stored
+  `target` and has no `current`, `gap` or `direction`. Rows are the non-cash target keys
+  and the open symbols, plus `CASH` when a cash target exists. For each non-cash row:
+  - `current = value_i / snapshot.value` (6 decimals; 0 for a key that is not held);
+  - `gapPp = (t' - current) x 100` (4 decimals, `HALF_UP`), from the rounded `t'` and
+    `current`;
+  - `direction` is `NONE` when `|gapPp| <= thresholdPp`, otherwise `INCREASE` for a
+    positive gap and `REDUCE` for a negative one;
+  - `notionalToClose = (t' - current) x snapshot.value` (4 decimals), set only for
+    `INCREASE` and `REDUCE`, otherwise `null`.
+
+  Open holdings with `snapshot.value` `null` or not positive are not measurable: every
+  non-cash row has `null` `current`, `gapPp`, `direction` and `notionalToClose`. With
+  stored targets and no open holding every `current` is 0, `gapPp` is the renormalized
+  target in percentage points, `direction` follows the threshold and `notionalToClose`
+  is `null`.
+  Order: `|gapPp|` descending (`null` last), then key, with `CASH` last. No quantity is
+  computed and no order is created (X-8).
+- **Overview critical risk count.** `PortfolioAnalyticsService.overview` reads the stop
+  levels of every matching portfolio with one `StopLevelPort.findByPortfolioIds` call
+  and counts, per portfolio, `STOP_LOSS` items with status `BREACHED` on the snapshots
+  it already loads (`PortfolioRiskCalculator.stopLossCounts`); no earnings call is made.
+  A portfolio with at least one breached stop loss counts once. `STOP_LOSS` items with
+  status `NA` are counted separately for the note in `contracts.md`.
 
 ### Journal and watchlists
 
@@ -399,6 +556,7 @@ Applied migrations are immutable.
 | `V11__portfolio_states.sql` | `portfolio_states`, `portfolio_state_events`, `portfolio_state_valuations`: append-only Portfolio States with unique `(portfolio_id, version)`; the event table has no foreign key to transactions; inverse is dropping the three tables |
 | `V12__portfolio_csv_imports.sql` | `portfolio_csv_imports` and `portfolio_csv_import_rows`: CSV import staging with parsed values as columns; both cascade with the portfolio; inverse is dropping the two tables |
 | `V13__portfolio_pin.sql` | Adds `portfolios.pinned BOOLEAN NOT NULL DEFAULT FALSE`; read and written through `PortfolioPinPort`; inverse is dropping the column |
+| `V14__portfolio_stop_levels_and_target_weights.sql` | `portfolio_stop_levels` (one row per portfolio and symbol, nullable `stop_loss` and `take_profit`, each positive, at least one set) and `portfolio_target_weights` (one row per portfolio and key, `weight` in `[0, 1]`); both cascade with the portfolio; read and written through `StopLevelPort` and `TargetWeightPort`; inverse is dropping the two tables |
 
 `price_history` is the canonical singular table name used by both migration and
 entity mapping.

@@ -1,0 +1,20 @@
+{
+  "status": "AVAILABLE",
+  "asOf": "2026-11-27T21:00:00Z",
+  "currency": "TRY",
+  "notes": ["risk score awaits owner confirmation (UI2-Q6)"],
+  "riskScore": null,
+  "riskLevel": null,
+  "policyVersion": "s2-default-2026-11-30",
+  "counts": {"critical": 1, "warning": 1, "info": 1},
+  "items": [
+    {"code": "STOP_BREACHED", "severity": "CRITICAL", "title": "Stop seviyesi aşıldı", "message": "HS1 fiyatı zarar durdur seviyesinin altında.", "symbol": "HS1", "observed": -0.012, "limit": 0, "action": "VIEW_STOP"},
+    {"code": "HOLDING_CONCENTRATION", "severity": "WARNING", "title": "Tek varlık yoğunlaşması", "message": "HS2 portföyün %31.2 kadarını oluşturuyor (sınır %25.0).", "symbol": "HS2", "observed": 0.312, "limit": 0.25, "action": "REVIEW"},
+    {"code": "UPCOMING_EARNINGS", "severity": "INFO", "title": "Yaklaşan bilanço", "message": "HS1 2026-12-03 tarihinde finansal sonuç açıklayacak.", "symbol": "HS1", "observed": null, "limit": null, "action": "VIEW_CALENDAR"}
+  ],
+  "skipped": [
+    {"symbol": null, "rule": "HIGH_BETA", "reason": "no benchmark series has an approved source (UI2-Q8)"},
+    {"symbol": null, "rule": "LOW_CASH", "reason": "cash is not modelled by the ledger"},
+    {"symbol": null, "rule": "IDLE_CASH", "reason": "cash is not modelled by the ledger"}
+  ]
+}

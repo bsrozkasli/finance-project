@@ -1,6 +1,7 @@
 package com.ozkaslibasar.financeproject.adapter.inbound.rest;
 
 import com.ozkaslibasar.financeproject.adapter.inbound.rest.dto.ErrorResponse;
+import com.ozkaslibasar.financeproject.domain.model.risk.PortfolioRuleViolationException;
 import com.ozkaslibasar.financeproject.domain.service.LedgerInconsistencyException;
 import com.ozkaslibasar.financeproject.domain.service.PortfolioStateMismatchException;
 import jakarta.servlet.http.HttpServletRequest;
@@ -113,6 +114,13 @@ public class GlobalExceptionHandler {
             LedgerInconsistencyException ex, HttpServletRequest request) {
         log.warn("Ledger change refused at {}: {}", request.getRequestURI(), ex.getMessage());
         return error(HttpStatus.CONFLICT, ex.getMessage(), request);
+    }
+
+    @ExceptionHandler(PortfolioRuleViolationException.class)
+    public ResponseEntity<ErrorResponse> handleRuleViolation(
+            PortfolioRuleViolationException ex, HttpServletRequest request) {
+        log.debug("Portfolio rule violation at {}: {}", request.getRequestURI(), ex.getMessage());
+        return error(HttpStatus.UNPROCESSABLE_ENTITY, ex.getMessage(), request);
     }
 
     @ExceptionHandler(RuntimeException.class)

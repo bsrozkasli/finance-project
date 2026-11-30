@@ -5,6 +5,7 @@ import com.ozkaslibasar.financeproject.domain.model.EarningsEvent;
 import com.ozkaslibasar.financeproject.domain.model.EconomicEvent;
 import com.ozkaslibasar.financeproject.domain.model.MacroSnapshot;
 import com.ozkaslibasar.financeproject.domain.model.MarketCalendar;
+import com.ozkaslibasar.financeproject.domain.model.ProviderFetch;
 import com.ozkaslibasar.financeproject.domain.port.outbound.MarketCalendarPort;
 import lombok.Data;
 import lombok.extern.slf4j.Slf4j;
@@ -73,6 +74,25 @@ public class DataServiceMarketCalendarAdapter implements MarketCalendarPort {
         } catch (Exception exc) {
             log.warn("Failed to fetch earnings calendar from data-service: {}", exc.getMessage());
             return List.of();
+        }
+    }
+
+    /**
+     * One earnings call mapped to an outcome. A null or empty body is EMPTY; HTTP status and exception type
+     * decide everything else (see {@link DataServiceOutcomes}), so a calendar outage is never read as "no earnings".
+     */
+    @Override
+    public ProviderFetch<List<EarningsEvent>> fetchEarningsResult(List<String> symbols) {
+        try {
+            EarningsEventDto[] response =
+                    restTemplate.getForObject(calendarUrl("/api/v1/calendar/earnings", symbols), EarningsEventDto[].class);
+            if (response == null || response.length == 0) {
+                return ProviderFetch.empty(ProviderFetch.NO_DATA_MESSAGE);
+            }
+            return ProviderFetch.ok(Arrays.stream(response).map(EarningsEventDto::toDomain).toList());
+        } catch (RuntimeException exc) {
+            return DataServiceOutcomes.fromException(exc, "earnings calendar",
+                    symbols == null ? "" : String.join(",", symbols));
         }
     }
 

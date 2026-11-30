@@ -217,6 +217,8 @@ class CoreSystemIntegrationTest {
                 "opportunity_notifications",
                 "agent_analysis_history",
                 "symbol_mapping",
+                "portfolio_stop_levels",
+                "portfolio_target_weights",
                 "flyway_schema_history");
 
         List<String> statementColumns = jdbcTemplate.queryForList("""
@@ -248,7 +250,7 @@ class CoreSystemIntegrationTest {
                 ORDER BY installed_rank DESC
                 LIMIT 1
                 """, String.class);
-        assertThat(currentVersion).isEqualTo("13");
+        assertThat(currentVersion).isEqualTo("14");
     }
 
     private long countRows(String table) {

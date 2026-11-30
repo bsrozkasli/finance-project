@@ -1,0 +1,13 @@
+{
+  "status": "PARTIAL",
+  "asOf": "2026-11-27T21:00:00Z",
+  "currency": "TRY",
+  "notes": ["HS2: levels are in USD"],
+  "thresholds": {"atRisk": 0.03, "near": 0.07},
+  "items": [
+    {"portfolioId": 1, "portfolioName": "Main", "symbol": "HS1", "type": "STOP_LOSS", "price": 100, "level": 97.5, "distance": 0.025, "status": "AT_RISK"},
+    {"portfolioId": 1, "portfolioName": "Main", "symbol": "HS2", "type": "STOP_LOSS", "price": 50.25, "level": 48, "distance": 0.044776, "status": "NEAR"},
+    {"portfolioId": 1, "portfolioName": "Main", "symbol": "HS1", "type": "TAKE_PROFIT", "price": 100, "level": 130, "distance": 0.3, "status": "SAFE"},
+    {"portfolioId": 1, "portfolioName": "Main", "symbol": "HS3", "type": "STOP_LOSS", "price": null, "level": 20, "distance": null, "status": "NA"}
+  ]
+}

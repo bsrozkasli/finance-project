@@ -37,7 +37,12 @@ public record OverviewResult(
     ) {
     }
 
-    /** Totals over every matching portfolio; money fields are null when not safely summable. */
-    public record Aggregate(int portfolioCount, BigDecimal value, BigDecimal dayChange, BigDecimal dayChangePct) {
+    /**
+     * Totals over every matching portfolio; money fields are null when not safely summable.
+     * {@code criticalRiskCount} is the number of matching portfolios with a breached stop loss; it is null only when
+     * no portfolio was evaluated (an unavailable filter).
+     */
+    public record Aggregate(int portfolioCount, BigDecimal value, BigDecimal dayChange, BigDecimal dayChangePct,
+                            Integer criticalRiskCount) {
     }
 }

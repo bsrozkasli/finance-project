@@ -22,7 +22,9 @@ import com.ozkaslibasar.financeproject.domain.port.outbound.ResearchEvidencePort
 import com.ozkaslibasar.financeproject.domain.port.outbound.SentimentDataPort;
 import com.ozkaslibasar.financeproject.domain.port.outbound.SmartReportMarketDataPort;
 import com.ozkaslibasar.financeproject.domain.port.outbound.SmartReportScorePort;
+import com.ozkaslibasar.financeproject.domain.port.outbound.StopLevelPort;
 import com.ozkaslibasar.financeproject.domain.port.outbound.SymbolMappingPort;
+import com.ozkaslibasar.financeproject.domain.port.outbound.TargetWeightPort;
 import com.ozkaslibasar.financeproject.domain.port.outbound.TechnicalAnalysisPort;
 import com.ozkaslibasar.financeproject.domain.port.outbound.WatchlistPort;
 import com.ozkaslibasar.financeproject.domain.service.AgentAnalysisUseCase;
@@ -36,6 +38,9 @@ import com.ozkaslibasar.financeproject.domain.service.PortfolioCsvImportService;
 import com.ozkaslibasar.financeproject.domain.service.PortfolioAnalyticsCalculator;
 import com.ozkaslibasar.financeproject.domain.service.PortfolioAnalyticsService;
 import com.ozkaslibasar.financeproject.domain.service.PortfolioLedgerService;
+import com.ozkaslibasar.financeproject.domain.service.PortfolioRiskCalculator;
+import com.ozkaslibasar.financeproject.domain.service.PortfolioRiskService;
+import com.ozkaslibasar.financeproject.domain.service.PortfolioSnapshotReader;
 import com.ozkaslibasar.financeproject.domain.service.PortfolioStateService;
 import com.ozkaslibasar.financeproject.domain.service.PriceRefreshService;
 import com.ozkaslibasar.financeproject.domain.service.ResearchEvidenceService;
@@ -145,16 +150,45 @@ public class DomainConfig {
     }
 
     @Bean
+    public PortfolioRiskCalculator portfolioRiskCalculator(PortfolioAnalyticsCalculator calculator) {
+        return new PortfolioRiskCalculator(calculator);
+    }
+
+    @Bean
+    public PortfolioSnapshotReader portfolioSnapshotReader(PortfolioTransactionPort transactionPort,
+                                                           AssetMetadataPort assetMetadataPort,
+                                                           PriceRefreshService priceRefreshService,
+                                                           PortfolioLedgerService portfolioLedgerService,
+                                                           PortfolioAnalyticsCalculator calculator) {
+        return new PortfolioSnapshotReader(transactionPort, assetMetadataPort, priceRefreshService,
+                portfolioLedgerService, calculator);
+    }
+
+    @Bean
     public PortfolioAnalyticsService portfolioAnalyticsService(PortfolioPort portfolioPort,
                                                                PortfolioTransactionPort transactionPort,
                                                                PortfolioPinPort portfolioPinPort,
-                                                               AssetMetadataPort assetMetadataPort,
-                                                               PriceRefreshService priceRefreshService,
+                                                               StopLevelPort stopLevelPort,
+                                                               PortfolioSnapshotReader snapshotReader,
                                                                PortfolioLedgerService portfolioLedgerService,
                                                                PortfolioAnalyticsCalculator calculator,
+                                                               PortfolioRiskCalculator riskCalculator,
                                                                Clock clock) {
-        return new PortfolioAnalyticsService(portfolioPort, transactionPort, portfolioPinPort, assetMetadataPort,
-                priceRefreshService, portfolioLedgerService, calculator, clock);
+        return new PortfolioAnalyticsService(portfolioPort, transactionPort, portfolioPinPort, stopLevelPort,
+                snapshotReader, portfolioLedgerService, calculator, riskCalculator, clock);
+    }
+
+    @Bean
+    public PortfolioRiskService portfolioRiskService(PortfolioPort portfolioPort,
+                                                     PortfolioPinPort portfolioPinPort,
+                                                     StopLevelPort stopLevelPort,
+                                                     TargetWeightPort targetWeightPort,
+                                                     MarketCalendarPort marketCalendarPort,
+                                                     PortfolioSnapshotReader snapshotReader,
+                                                     PortfolioRiskCalculator riskCalculator,
+                                                     Clock clock) {
+        return new PortfolioRiskService(portfolioPort, portfolioPinPort, stopLevelPort, targetWeightPort,
+                marketCalendarPort, snapshotReader, riskCalculator, clock);
     }
 
     @Bean

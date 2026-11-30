@@ -93,12 +93,12 @@ class PortfolioAnalyticsControllerTest {
     // ---------------------------------------------------------------- overview
 
     @Test
-    void overviewMatchesFixtureAndOmitsNullMarketAndCriticalRiskCount() throws Exception {
+    void overviewMatchesFixtureAndOmitsNullMarketButCarriesTheCriticalRiskCount() throws Exception {
         OverviewResult.Card card = new OverviewResult.Card(1L, "Main", "TRY", true, AnalyticsStatus.AVAILABLE, 2,
                 d("1500.5"), d("20.25"), d("0.013681"), d("0.1"), null, null, true);
         when(service.overview(MarketScope.ALL, null, null, 50, 0)).thenReturn(new OverviewResult(
                 AnalyticsStatus.AVAILABLE, AS_OF, "TRY", NOTES, 1, List.of(card),
-                new OverviewResult.Aggregate(1, d("1500.5"), d("20.25"), d("0.013681"))));
+                new OverviewResult.Aggregate(1, d("1500.5"), d("20.25"), d("0.013681"), 1)));
 
         String json = body("/api/v1/portfolios/overview");
 
@@ -106,7 +106,7 @@ class PortfolioAnalyticsControllerTest {
         mockMvc.perform(get("/api/v1/portfolios/overview"))
                 .andExpect(jsonPath("$.asOf").value("2026-10-17T10:00:00Z"))
                 .andExpect(jsonPath("$.items[0].market").doesNotExist())
-                .andExpect(jsonPath("$.aggregate.criticalRiskCount").doesNotExist())
+                .andExpect(jsonPath("$.aggregate.criticalRiskCount").value(1))
                 .andExpect(jsonPath("$.items[0].riskScore").value((Object) null))
                 .andExpect(jsonPath("$.items[0].pricingComplete").value(true));
     }
@@ -115,7 +115,7 @@ class PortfolioAnalyticsControllerTest {
     void overviewPassesQueryParameters() throws Exception {
         when(service.overview(any(), any(), any(), anyInt(), anyInt())).thenReturn(new OverviewResult(
                 AnalyticsStatus.EMPTY, AS_OF, null, List.of(), 0, List.of(),
-                new OverviewResult.Aggregate(0, null, null, null)));
+                new OverviewResult.Aggregate(0, null, null, null, null)));
 
         mockMvc.perform(get("/api/v1/portfolios/overview?market=BIST&pinned=true&riskLevel=HIGH&limit=10&offset=5"))
                 .andExpect(status().isOk());
@@ -140,7 +140,7 @@ class PortfolioAnalyticsControllerTest {
     void overviewDoesNotCollideWithManagementRoutes() throws Exception {
         when(service.overview(any(), any(), any(), anyInt(), anyInt())).thenReturn(new OverviewResult(
                 AnalyticsStatus.EMPTY, AS_OF, null, List.of(), 0, List.of(),
-                new OverviewResult.Aggregate(0, null, null, null)));
+                new OverviewResult.Aggregate(0, null, null, null, null)));
         when(portfolioPort.findByUserId("default")).thenReturn(List.of());
 
         mockMvc.perform(get("/api/v1/portfolios/overview")).andExpect(jsonPath("$.status").value("EMPTY"));

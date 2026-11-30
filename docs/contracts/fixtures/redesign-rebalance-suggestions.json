@@ -1,0 +1,13 @@
+{
+  "status": "AVAILABLE",
+  "asOf": "2026-11-27T21:00:00Z",
+  "currency": "TRY",
+  "notes": ["cash is not modelled by the ledger; holding gaps are measured within the invested part"],
+  "thresholdPp": 5,
+  "items": [
+    {"key": "HS1", "target": 0.6, "current": 0.72, "gapPp": -12, "direction": "REDUCE", "notionalToClose": -240},
+    {"key": "HS3", "target": 0.1, "current": 0.01, "gapPp": 9, "direction": "INCREASE", "notionalToClose": 180},
+    {"key": "HS2", "target": 0.3, "current": 0.27, "gapPp": 3, "direction": "NONE", "notionalToClose": null},
+    {"key": "CASH", "target": 0.05, "current": null, "gapPp": null, "direction": null, "notionalToClose": null}
+  ]
+}

@@ -22,7 +22,9 @@ import com.ozkaslibasar.financeproject.domain.port.outbound.ResearchEvidencePort
 import com.ozkaslibasar.financeproject.domain.port.outbound.SentimentDataPort;
 import com.ozkaslibasar.financeproject.domain.port.outbound.SmartReportMarketDataPort;
 import com.ozkaslibasar.financeproject.domain.port.outbound.SmartReportScorePort;
+import com.ozkaslibasar.financeproject.domain.port.outbound.StopLevelPort;
 import com.ozkaslibasar.financeproject.domain.port.outbound.SymbolMappingPort;
+import com.ozkaslibasar.financeproject.domain.port.outbound.TargetWeightPort;
 import com.ozkaslibasar.financeproject.domain.port.outbound.TechnicalAnalysisPort;
 import com.ozkaslibasar.financeproject.domain.port.outbound.WatchlistPort;
 import com.ozkaslibasar.financeproject.domain.service.AgentAnalysisUseCase;
@@ -31,6 +33,7 @@ import com.ozkaslibasar.financeproject.domain.service.FinancialHistoryService;
 import com.ozkaslibasar.financeproject.domain.service.JournalTradeService;
 import com.ozkaslibasar.financeproject.domain.service.PortfolioCsvImportService;
 import com.ozkaslibasar.financeproject.domain.service.PortfolioLedgerService;
+import com.ozkaslibasar.financeproject.domain.service.PortfolioRiskService;
 import com.ozkaslibasar.financeproject.domain.service.PortfolioStateService;
 import com.ozkaslibasar.financeproject.domain.service.PriceIngestionService;
 import com.ozkaslibasar.financeproject.domain.service.PriceNormalizationService;
@@ -173,6 +176,19 @@ class DomainConfigWiringTest {
         assertThat(ReflectionTestUtils.getField(watchlistResearchSnapshotUseCase, "technicalAnalysisPort")).isSameAs(technicalAnalysisPort);
         assertThat(ReflectionTestUtils.getField(watchlistResearchSnapshotUseCase, "researchDataPort")).isSameAs(researchDataPort);
     }
+
+    @Test
+    void should_wirePortfolioRiskService_with_stopTargetAndCalendarPorts() {
+        PortfolioRiskService riskService = applicationContext.getBean(PortfolioRiskService.class);
+
+        assertThat(ReflectionTestUtils.getField(riskService, "stopLevelPort"))
+                .isSameAs(applicationContext.getBean(StopLevelPort.class));
+        assertThat(ReflectionTestUtils.getField(riskService, "targetWeightPort"))
+                .isSameAs(applicationContext.getBean(TargetWeightPort.class));
+        assertThat(ReflectionTestUtils.getField(riskService, "marketCalendarPort")).isSameAs(marketCalendarPort);
+        assertThat(ReflectionTestUtils.getField(riskService, "portfolioPort")).isSameAs(portfolioPort);
+    }
+
     @Test
     void should_wirePortfolioLedgerService_with_transactionPort() {
         assertThat(portfolioLedgerService).isNotNull();
@@ -347,6 +363,18 @@ class DomainConfigWiringTest {
         PortfolioPinPort portfolioPinPort() {
             // Mock rationale: persistence boundary is mocked to keep context test deterministic.
             return mock(PortfolioPinPort.class);
+        }
+
+        @Bean
+        StopLevelPort stopLevelPort() {
+            // Mock rationale: persistence boundary is mocked to keep context test deterministic.
+            return mock(StopLevelPort.class);
+        }
+
+        @Bean
+        TargetWeightPort targetWeightPort() {
+            // Mock rationale: persistence boundary is mocked to keep context test deterministic.
+            return mock(TargetWeightPort.class);
         }
 
         @Bean
