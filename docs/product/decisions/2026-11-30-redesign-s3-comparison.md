@@ -1,0 +1,72 @@
+# Decision: redesign S3 comparison metrics, correlation, risk-return, heatmap and benchmarks
+
+**Recorded:** 2026-11-30
+
+**Decision input:** Delegated to the implementing agent. The product owner delegated engineering decisions to the implementing agent (see the 2026-10-22 and 2026-10-29 decision records) and on 2026-11-30 approved slice S3 as the next work item. `docs/spec/proposed/ui-redesign-v2.md` §3.1, §3.2 and X-6 fix the metric definitions; the choices below are the ones they left open. OQ-1 and OQ-2 are outside this delegation. Nothing here approves a provider, a data licence or a benchmark source (UI2-Q8).
+
+**Scope:** The five `Comparison` routes (`GET /benchmarks`, `/returns/heatmap`, `/comparison/metrics`, `/comparison/correlation-matrix`, `/comparison/risk-return`), a daily return series added beside the S1 monthly returns, and the optional risk-free rate configuration. Plan: `docs/superpowers/plans/2026-11-30-redesign-s3-comparison-backend.md`. No migration: S3 persists nothing.
+
+**State:** Accepted; implementation pending on `feat/redesign-s3-comparison`.
+
+## Decisions
+
+1. **Benchmarks stay unavailable.**
+   - `GET /benchmarks` answers `UNAVAILABLE` with `items []` and a note naming UI2-Q8.
+   - A `BENCHMARK:<CODE>` ref is accepted when its code is well formed, but every value for it is `null` and its entity status is `UNAVAILABLE`.
+   - Why: the 2026-11-30 S2 record (decision 9) already found that no benchmark series has an approved source. The existing `/portfolio/performance/comparison` fetches benchmark aliases, but that predates the redesign and does not approve a source. Licensing a benchmark is OQ-2, outside this delegation.
+   - Reversal: once a source is approved, list it in `/benchmarks` and feed its daily closes in as one more return series. The calculator already treats every entity the same way.
+2. **Beta is always `null`.** It is defined against BIST 100, which has no approved series (same reason). A permanent gap like this one does not lower the status (as in S2 decision 9).
+3. **"Toplam portföy" (`ALL`) is one combined ledger.**
+   - The transactions of every portfolio are concatenated and valued as one book, and the time-weighted return is computed on that.
+   - When the portfolios use different base currencies, `ALL` is `UNAVAILABLE` with the existing S1 note `portfolios use different base currencies; no FX conversion` (X-5).
+   - Why: the ledger accumulates by symbol only, and each portfolio's prefix quantities are non-negative, so the combined book can never oversell. Combined TWR is the return of the user's whole book.
+4. **One anchor date per request.**
+   - Every window ends on the newest close date across all symbols held by all portfolio entities in the request.
+   - Window starts are calendar offsets from the anchor: `1D` −1 day, `1W` −7 days, `1M`/`3M`/`6M` −1/3/6 months, `1Y` −1 year. `YTD` starts on 31 December of the previous year.
+   - A window includes the daily returns dated after its start, up to and including the anchor.
+   - Why: X-6 anchors windows to the last available trading date. A shared anchor keeps A and B on the same days.
+5. **Daily returns reuse the S1 time-weighted method.**
+   - A new `dailyReturns` method sits beside `monthlyReturns`. It uses the same valuation dates (close dates plus trade dates), the same flow timing (inflows at the start of the day, outflows at the end) and the same "undefined on a non-positive base" rule.
+   - `monthlyReturns` is not touched. The S1 tests stay unchanged.
+   - Cost if wrong: a trade on a non-trading day adds one extra daily observation. It changes volatility only marginally.
+6. **Coverage rule.** A window value needs the entity to have held something on or before the window start. Otherwise the value is `null` with the note `<ref>: history shorter than <window>`.
+   - Why: a TWR that starts mid-window is a since-inception return labelled as a window return. The heatmap contract already says "a window without enough history is null".
+7. **Undefined days null the chained values.**
+   - Some daily returns in a window can be undefined, for example an unpriced holding or a non-positive base. When that happens, `periodReturn`, `maxDrawdown` and `sharpe` (and the heatmap cell) are `null`.
+   - The distribution metrics still use the defined days.
+   - Why: chain-linking across a gap invents the missing day's return.
+8. **Minimum sample: 20 daily returns.** `volatility`, `bestDay`, `worstDay`, `positiveDayRatio` and every correlation need at least 20 defined daily returns, or 20 common days for a correlation. Otherwise they are `null` with a note.
+   - Why: about one trading month. Fewer points give unstable dispersion and correlation.
+9. **Formulas.**
+   - Volatility is the sample standard deviation (n − 1) of the daily returns, times √252.
+   - Annualised return is `(1 + periodReturn)^(252 / n) − 1`, where n is the number of daily returns in the window.
+   - Sharpe is `(annualised return − riskFreeRate) / volatility`.
+   - Max drawdown is the most negative `W_t / peak_t − 1` on the wealth path `W_0 = 1`, `W_t = W_{t−1} × (1 + r_t)`. It is reported as a value ≤ 0.
+   - Correlation is Pearson on the days where both series have a return. It is `null` when either series has zero variance.
+10. **The risk-free rate is configured per currency, and has no default.**
+    - Properties: `comparison.risk-free.<CCY>.rate` (an annual decimal) and `comparison.risk-free.<CCY>.source`. They are unset by default, so Sharpe is `null` with a note.
+    - The response's `riskFreeRate` and `riskFreeSource` are those of the response currency. When the entities have no common currency, both are `null` and Sharpe is `null`.
+    - Why: one rate cannot serve TRY and USD portfolios, and a hard-coded rate would be a synthetic value. `RiskMetricsCalculator`'s fixed daily rate is not reused for the same reason.
+    - A missing rate is a configuration gap, so it does not lower the status.
+11. **"Better side" is decided server-side, for every metric key.**
+    - Higher is better for `periodReturn`, `sharpe`, `maxDrawdown` (closer to 0), `bestDay`, `worstDay` and `positiveDayRatio`. Lower is better for `volatility`. `beta` is always `NONE`.
+    - A tie at the wire scale, or a `null` on either side, gives `NONE`.
+12. **Wire scales.** Fractions (returns, volatility, drawdown, day stats, ratio) use scale 6, `HALF_UP`, as in S1. `sharpe` and correlations use scale 4. The statistics are computed in `double` and rounded once at the end.
+13. **Ref grammar and limits.**
+    - A ref is one of `ALL`, `PORTFOLIO:<id>` (id ≥ 1) or `BENCHMARK:<CODE>` (`[A-Z0-9]{1,16}`, upper-cased before matching).
+    - Anything else is 400 `invalid ref <value>`. An unknown portfolio is 404.
+    - `refs` lists hold 1 to 10 entries, or 400.
+    - Duplicate refs are allowed and answered in order. The compare screen can pick the same entity twice.
+14. **Labels.** A portfolio's label is its name, `ALL` is `Toplam portföy`, and a benchmark's label is its code. Labels are UI copy, so they are Turkish (X-9).
+15. **Status.**
+    - Each entity is `EMPTY` (never held anything), `AVAILABLE` (every metric that is not a permanent gap is non-null), `UNAVAILABLE` (none is) or `PARTIAL`.
+    - A response is `EMPTY` when every entity is empty, and `AVAILABLE` when every entity is available. It is `UNAVAILABLE` when no entity is available or partial, and `PARTIAL` otherwise.
+    - The heatmap, correlation and risk-return statuses use the same rule over their cells.
+16. **`currency`** is the common base currency of the portfolio entities. It is `null` when they differ (with a note that each return is in its own currency) or when there is no portfolio entity. `asOf` is the newest observation time among the series used, else the clock.
+17. **History range.** Prices load through the S1 loader with `rangeCovering(months + 1)`, so a 1Y window reads two years. There is one fetch per symbol per request.
+
+## Cost if wrong
+
+- Each decision is confined to the comparison calculator, the use case, a constant or a note string, plus their tests.
+- The wire fields already exist in the proposed contract and the frontend schemas, so reversing a decision changes no endpoint or DTO.
+- Nothing is persisted.
