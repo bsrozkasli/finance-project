@@ -23,7 +23,7 @@ public record PortfolioOverviewResponse(
         return new PortfolioOverviewResponse(r.status(), r.asOf(), r.currency(), r.notes(), r.total(),
                 r.items().stream().map(Card::from).toList(),
                 new Aggregate(r.aggregate().portfolioCount(), r.aggregate().value(), r.aggregate().dayChange(),
-                        r.aggregate().dayChangePct(), null));
+                        r.aggregate().dayChangePct(), r.aggregate().criticalRiskCount()));
     }
 
     /** {@code market} is omitted until instrument identity exists (the frontend schema rejects null). */
@@ -48,7 +48,7 @@ public record PortfolioOverviewResponse(
         }
     }
 
-    /** {@code criticalRiskCount} is omitted until slice S2 (the frontend schema rejects null). */
+    /** {@code criticalRiskCount} is omitted when no portfolio was evaluated (the frontend schema rejects null). */
     public record Aggregate(
             int portfolioCount,
             BigDecimal value,

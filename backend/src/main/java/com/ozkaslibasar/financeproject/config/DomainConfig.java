@@ -22,7 +22,9 @@ import com.ozkaslibasar.financeproject.domain.port.outbound.ResearchEvidencePort
 import com.ozkaslibasar.financeproject.domain.port.outbound.SentimentDataPort;
 import com.ozkaslibasar.financeproject.domain.port.outbound.SmartReportMarketDataPort;
 import com.ozkaslibasar.financeproject.domain.port.outbound.SmartReportScorePort;
+import com.ozkaslibasar.financeproject.domain.port.outbound.StopLevelPort;
 import com.ozkaslibasar.financeproject.domain.port.outbound.SymbolMappingPort;
+import com.ozkaslibasar.financeproject.domain.port.outbound.TargetWeightPort;
 import com.ozkaslibasar.financeproject.domain.port.outbound.TechnicalAnalysisPort;
 import com.ozkaslibasar.financeproject.domain.port.outbound.WatchlistPort;
 import com.ozkaslibasar.financeproject.domain.service.AgentAnalysisUseCase;
@@ -37,6 +39,7 @@ import com.ozkaslibasar.financeproject.domain.service.PortfolioAnalyticsCalculat
 import com.ozkaslibasar.financeproject.domain.service.PortfolioAnalyticsService;
 import com.ozkaslibasar.financeproject.domain.service.PortfolioLedgerService;
 import com.ozkaslibasar.financeproject.domain.service.PortfolioRiskCalculator;
+import com.ozkaslibasar.financeproject.domain.service.PortfolioRiskService;
 import com.ozkaslibasar.financeproject.domain.service.PortfolioSnapshotReader;
 import com.ozkaslibasar.financeproject.domain.service.PortfolioStateService;
 import com.ozkaslibasar.financeproject.domain.service.PriceRefreshService;
@@ -165,12 +168,27 @@ public class DomainConfig {
     public PortfolioAnalyticsService portfolioAnalyticsService(PortfolioPort portfolioPort,
                                                                PortfolioTransactionPort transactionPort,
                                                                PortfolioPinPort portfolioPinPort,
+                                                               StopLevelPort stopLevelPort,
                                                                PortfolioSnapshotReader snapshotReader,
                                                                PortfolioLedgerService portfolioLedgerService,
                                                                PortfolioAnalyticsCalculator calculator,
+                                                               PortfolioRiskCalculator riskCalculator,
                                                                Clock clock) {
-        return new PortfolioAnalyticsService(portfolioPort, transactionPort, portfolioPinPort, snapshotReader,
-                portfolioLedgerService, calculator, clock);
+        return new PortfolioAnalyticsService(portfolioPort, transactionPort, portfolioPinPort, stopLevelPort,
+                snapshotReader, portfolioLedgerService, calculator, riskCalculator, clock);
+    }
+
+    @Bean
+    public PortfolioRiskService portfolioRiskService(PortfolioPort portfolioPort,
+                                                     PortfolioPinPort portfolioPinPort,
+                                                     StopLevelPort stopLevelPort,
+                                                     TargetWeightPort targetWeightPort,
+                                                     MarketCalendarPort marketCalendarPort,
+                                                     PortfolioSnapshotReader snapshotReader,
+                                                     PortfolioRiskCalculator riskCalculator,
+                                                     Clock clock) {
+        return new PortfolioRiskService(portfolioPort, portfolioPinPort, stopLevelPort, targetWeightPort,
+                marketCalendarPort, snapshotReader, riskCalculator, clock);
     }
 
     @Bean

@@ -20,9 +20,13 @@ import com.ozkaslibasar.financeproject.domain.model.analytics.PortfolioSnapshot;
 import com.ozkaslibasar.financeproject.domain.model.analytics.PortfolioSummaryResult;
 import com.ozkaslibasar.financeproject.domain.model.analytics.PriceSeries;
 import com.ozkaslibasar.financeproject.domain.model.analytics.RiskLevelFilter;
+import com.ozkaslibasar.financeproject.domain.model.risk.StoredStopLevel;
 import com.ozkaslibasar.financeproject.domain.port.outbound.PortfolioPinPort;
 import com.ozkaslibasar.financeproject.domain.port.outbound.PortfolioPort;
 import com.ozkaslibasar.financeproject.domain.port.outbound.PortfolioTransactionPort;
+import com.ozkaslibasar.financeproject.domain.port.outbound.StopLevelPort;
+import com.ozkaslibasar.financeproject.domain.service.PortfolioRiskCalculator.PortfolioStops;
+import com.ozkaslibasar.financeproject.domain.service.PortfolioRiskCalculator.StopLossCounts;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
@@ -39,6 +43,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.NoSuchElementException;
 import java.util.Set;
+import java.util.stream.Collectors;
 
 /**
  * Loads portfolio inputs through ports and delegates all math to {@link PortfolioAnalyticsCalculator}.
@@ -48,7 +53,6 @@ public class PortfolioAnalyticsService {
 
     static final String USER_ID = PortfolioSnapshotReader.USER_ID;
     static final String MARKET_NOTE = "market scope needs instrument identity, which has no source yet (OQ-2)";
-    static final String RISK_NOTE = "risk levels arrive with slice S2";
     static final String MIXED_CURRENCY_NOTE = "portfolios use different base currencies; no FX conversion";
     static final String RANGE_CAP_NOTE = "history range capped at 5y";
     private static final int MAX_LIMIT = 200;
@@ -61,21 +65,26 @@ public class PortfolioAnalyticsService {
     private final PortfolioPort portfolioPort;
     private final PortfolioTransactionPort transactionPort;
     private final PortfolioPinPort pinPort;
+    private final StopLevelPort stopLevelPort;
     private final PortfolioSnapshotReader reader;
     private final PortfolioLedgerService ledger;
     private final PortfolioAnalyticsCalculator calculator;
+    private final PortfolioRiskCalculator riskCalculator;
     private final Clock clock;
 
     public PortfolioAnalyticsService(PortfolioPort portfolioPort, PortfolioTransactionPort transactionPort,
-                                     PortfolioPinPort pinPort, PortfolioSnapshotReader reader,
-                                     PortfolioLedgerService ledger, PortfolioAnalyticsCalculator calculator,
+                                     PortfolioPinPort pinPort, StopLevelPort stopLevelPort,
+                                     PortfolioSnapshotReader reader, PortfolioLedgerService ledger,
+                                     PortfolioAnalyticsCalculator calculator, PortfolioRiskCalculator riskCalculator,
                                      Clock clock) {
         this.portfolioPort = portfolioPort;
         this.transactionPort = transactionPort;
         this.pinPort = pinPort;
+        this.stopLevelPort = stopLevelPort;
         this.reader = reader;
         this.ledger = ledger;
         this.calculator = calculator;
+        this.riskCalculator = riskCalculator;
         this.clock = clock;
     }
 
@@ -95,10 +104,10 @@ public class PortfolioAnalyticsService {
                 notes.add(MARKET_NOTE);
             }
             if (riskLevel != null) {
-                notes.add(RISK_NOTE);
+                notes.add(PortfolioRiskCalculator.RISK_LEVEL_FILTER_NOTE);
             }
             return new OverviewResult(AnalyticsStatus.UNAVAILABLE, now, null, notes, 0, List.of(),
-                    new OverviewResult.Aggregate(0, null, null, null));
+                    new OverviewResult.Aggregate(0, null, null, null, null));
         }
 
         Set<Long> pinned = pinPort.findPinnedIds(USER_ID);
@@ -108,9 +117,12 @@ public class PortfolioAnalyticsService {
                 .toList();
         if (matching.isEmpty()) {
             return new OverviewResult(AnalyticsStatus.EMPTY, now, null, List.of(), 0, List.of(),
-                    new OverviewResult.Aggregate(0, null, null, null));
+                    new OverviewResult.Aggregate(0, null, null, null, 0));
         }
 
+        Map<Long, List<StoredStopLevel>> stopLevels = stopLevelPort
+                .findByPortfolioIds(matching.stream().map(Portfolio::id).toList()).stream()
+                .collect(Collectors.groupingBy(StoredStopLevel::portfolioId));
         PortfolioSnapshotReader.Loader loader = reader.newLoader();
         List<OverviewResult.Card> cards = new ArrayList<>();
         Instant newestObservation = null;
@@ -119,8 +131,14 @@ public class PortfolioAnalyticsService {
         boolean valueComplete = true;
         boolean dayChangeComplete = true;
         AnalyticsStatus worst = AnalyticsStatus.AVAILABLE;
+        int criticalRiskCount = 0;
+        int unevaluableStops = 0;
         for (Portfolio portfolio : matching) {
             PortfolioSnapshot snapshot = reader.snapshot(portfolio, loader, now);
+            StopLossCounts stops = riskCalculator.stopLossCounts(new PortfolioStops(portfolio.id(), portfolio.name(),
+                    portfolio.baseCurrency(), snapshot, stopLevels.getOrDefault(portfolio.id(), List.of())));
+            criticalRiskCount += stops.breached() > 0 ? 1 : 0;
+            unevaluableStops += stops.unevaluable();
             boolean anyPriced = snapshot.holdings().stream().anyMatch(h -> h.priced());
             if (anyPriced && (newestObservation == null || snapshot.asOf().isAfter(newestObservation))) {
                 newestObservation = snapshot.asOf();
@@ -168,11 +186,15 @@ public class PortfolioAnalyticsService {
                 notes.add("aggregate unavailable: " + notFullyPriced + " portfolio(s) not fully priced");
             }
         }
+        if (unevaluableStops > 0) {
+            notes.add(PortfolioRiskCalculator.criticalRiskNote(unevaluableStops));
+        }
         int from = Math.min(offset, cards.size());
         int to = Math.min(from + limit, cards.size());
         return new OverviewResult(worst, newestObservation != null ? newestObservation : now,
                 singleCurrency ? currencies.iterator().next() : null, notes, matching.size(),
-                cards.subList(from, to), new OverviewResult.Aggregate(matching.size(), value, dayChange, dayChangePct));
+                cards.subList(from, to),
+                new OverviewResult.Aggregate(matching.size(), value, dayChange, dayChangePct, criticalRiskCount));
     }
 
     public PinResult setPinned(long portfolioId, boolean pinned) {
