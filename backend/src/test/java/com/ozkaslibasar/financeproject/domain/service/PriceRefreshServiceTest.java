@@ -335,7 +335,8 @@ class PriceRefreshServiceTest {
 
     @Test
     void shouldReturnLocalHistoryWhenProviderReturnsNullOrEmptyDuringStaleRefresh() {
-        PriceRefreshService service = new PriceRefreshService(priceRepository, financialDataPort);
+        MutableClock clock = new MutableClock();
+        PriceRefreshService service = new PriceRefreshService(priceRepository, financialDataPort, clock);
         Instant stale = Instant.now().minus(Duration.ofDays(3));
         List<PriceHistory> local = List.of(price("AAPL", "100", stale));
 
@@ -346,6 +347,7 @@ class PriceRefreshServiceTest {
         assertThat(nullResult).containsExactlyElementsOf(local);
 
         when(financialDataPort.fetchPriceHistory("AAPL", "1d", "1mo")).thenReturn(List.of());
+        clock.advance(Duration.ofMinutes(11));
         List<PriceHistory> emptyResult = service.getFreshHistory("AAPL", "1d", "1mo");
         assertThat(emptyResult).containsExactlyElementsOf(local);
 
@@ -618,6 +620,96 @@ class PriceRefreshServiceTest {
         assertThatThrownBy(() -> service.lookupFreshLatest(" "))
                 .isInstanceOf(IllegalArgumentException.class);
         verifyNoInteractions(priceRepository, financialDataPort);
+    }
+
+    // ---- refresh-attempt memo: at most one provider call per (symbol, interval, range) per 10 minutes ----
+
+    private static final class MutableClock extends java.time.Clock {
+        private Instant now = Instant.parse("2026-10-30T12:00:00Z");
+
+        void advance(Duration d) {
+            now = now.plus(d);
+        }
+
+        @Override
+        public java.time.ZoneId getZone() {
+            return ZoneOffset.UTC;
+        }
+
+        @Override
+        public java.time.Clock withZone(java.time.ZoneId zone) {
+            return this;
+        }
+
+        @Override
+        public Instant instant() {
+            return now;
+        }
+    }
+
+    @Test
+    void secondHistoryCallWithinTenMinutesSkipsTheProvider() {
+        MutableClock clock = new MutableClock();
+        PriceRefreshService service = new PriceRefreshService(priceRepository, financialDataPort, clock);
+        when(financialDataPort.fetchPriceHistory("AAPL", "1d", "3mo")).thenReturn(List.of());
+
+        service.getFreshHistory("AAPL", "1d", "3mo");
+        clock.advance(Duration.ofMinutes(9));
+        service.getFreshHistory("AAPL", "1d", "3mo");
+
+        verify(financialDataPort, times(1)).fetchPriceHistory("AAPL", "1d", "3mo");
+    }
+
+    @Test
+    void historyCallAfterTenMinutesRefreshesAgain() {
+        MutableClock clock = new MutableClock();
+        PriceRefreshService service = new PriceRefreshService(priceRepository, financialDataPort, clock);
+        when(financialDataPort.fetchPriceHistory("AAPL", "1d", "3mo")).thenReturn(List.of());
+
+        service.getFreshHistory("AAPL", "1d", "3mo");
+        clock.advance(Duration.ofMinutes(10));
+        service.getFreshHistory("AAPL", "1d", "3mo");
+
+        verify(financialDataPort, times(2)).fetchPriceHistory("AAPL", "1d", "3mo");
+    }
+
+    @Test
+    void failedAttemptIsMemoizedToo() {
+        MutableClock clock = new MutableClock();
+        PriceRefreshService service = new PriceRefreshService(priceRepository, financialDataPort, clock);
+        when(financialDataPort.fetchPriceHistory("AAPL", "1d", "3mo")).thenThrow(new RuntimeException("down"));
+
+        service.getFreshHistory("AAPL", "1d", "3mo");
+        service.getFreshHistory("AAPL", "1d", "3mo");
+
+        verify(financialDataPort, times(1)).fetchPriceHistory("AAPL", "1d", "3mo");
+    }
+
+    @Test
+    void differentRangeIsADifferentMemoKey() {
+        MutableClock clock = new MutableClock();
+        PriceRefreshService service = new PriceRefreshService(priceRepository, financialDataPort, clock);
+        when(financialDataPort.fetchPriceHistory(any(), any(), any())).thenReturn(List.of());
+
+        service.getFreshHistory("AAPL", "1d", "3mo");
+        service.getFreshHistory("AAPL", "1d", "6mo");
+
+        verify(financialDataPort, times(1)).fetchPriceHistory("AAPL", "1d", "3mo");
+        verify(financialDataPort, times(1)).fetchPriceHistory("AAPL", "1d", "6mo");
+    }
+
+    @Test
+    void memoizedHistoryCallReturnsStoredRows() {
+        MutableClock clock = new MutableClock();
+        PriceRefreshService service = new PriceRefreshService(priceRepository, financialDataPort, clock);
+        PriceHistory stored = price("AAPL", "100", Instant.now().minus(Duration.ofDays(2)));
+        when(priceRepository.findByAssetIdAndPeriod(eq("AAPL"), any(Instant.class), any(Instant.class)))
+                .thenReturn(List.of(stored));
+        when(financialDataPort.fetchPriceHistory("AAPL", "1d", "3mo")).thenReturn(List.of());
+
+        service.getFreshHistory("AAPL", "1d", "3mo");
+
+        assertThat(service.getFreshHistory("AAPL", "1d", "3mo")).containsExactly(stored);
     }
 
     private PriceHistory price(String symbol, String close, Instant timestamp) {

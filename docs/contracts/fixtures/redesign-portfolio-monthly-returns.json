@@ -1,0 +1,13 @@
+{
+  "status": "AVAILABLE",
+  "asOf": "2026-10-17T10:00:00Z",
+  "currency": "TRY",
+  "notes": ["test note"],
+  "positiveMonths": 1,
+  "best": {"month": "2026-09", "value": 0.05},
+  "worst": {"month": "2026-10", "value": -0.02},
+  "items": [
+    {"month": "2026-09", "returnPct": 0.05},
+    {"month": "2026-10", "returnPct": -0.02}
+  ]
+}

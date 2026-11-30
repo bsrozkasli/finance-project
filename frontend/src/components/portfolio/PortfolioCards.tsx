@@ -70,7 +70,8 @@ export default function PortfolioCards({ activePortfolioId, onSelect }: Props) {
               <div className="mt-1 font-data-mono text-xl font-bold text-text-primary">{fmtMoney(data.aggregate.value, data.currency)}</div>
               <div className={`font-data-mono text-xs ${toneClass(data.aggregate.dayChangePct)}`}>{fmtSignedPct(data.aggregate.dayChangePct)} bugün</div>
               <div className="mt-1 text-xs text-text-secondary">
-                {data.aggregate.portfolioCount ?? data.total} portföy · {data.aggregate.criticalRiskCount ?? 0} kritik riskli
+                {data.aggregate.portfolioCount ?? data.total} portföy
+                {data.aggregate.criticalRiskCount != null && ` · ${data.aggregate.criticalRiskCount} kritik riskli`}
               </div>
             </div>
             {cards.length === 0 && <p className="text-xs text-text-muted md:col-span-3">Bu filtreye uyan portföy yok.</p>}

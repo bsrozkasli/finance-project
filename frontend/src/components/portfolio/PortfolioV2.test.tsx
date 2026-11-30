@@ -38,6 +38,21 @@ describe('PortfolioCards', () => {
     await waitFor(() => expect(pinBodies).toEqual([{ pinned: false }]));
   });
 
+  it('does not claim zero critical risks when the count is absent', async () => {
+    server.use(
+      http.get(apiUrl('/portfolios/overview'), () => HttpResponse.json({
+        status: 'AVAILABLE', asOf: '2026-07-09T09:00:00Z', currency: 'TRY', total: 1,
+        items: [], aggregate: { portfolioCount: 1, value: 1000, dayChange: 10, dayChangePct: 0.01 },
+      })),
+      ...redesignFixtureHandlers(),
+    );
+    render(<PortfolioCards activePortfolioId={undefined} onSelect={vi.fn()} />);
+
+    const aggregate = await screen.findByLabelText('Tüm portföyler');
+    expect(aggregate).toHaveTextContent('1 portföy');
+    expect(aggregate).not.toHaveTextContent('kritik riskli');
+  });
+
   it('shows Veri alınamadı when the overview is unavailable', async () => {
     render(<PortfolioCards activePortfolioId={undefined} onSelect={vi.fn()} />);
     expect(await screen.findByText('Veri alınamadı')).toBeInTheDocument();

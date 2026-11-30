@@ -20,23 +20,47 @@ export default function CompositionPanel({ portfolioId }: { portfolioId: number 
 
   const stacked = useMemo(() => {
     if (!data || data.dates.length === 0) return null;
-    const totals = data.dates.map((_, index) => data.series.reduce((sum, series) => sum + (series.values[index] ?? 0), 0));
+    // Weight mode drops any date with a missing value (never rescaled); value mode keeps every date and leaves gaps.
+    const indices = data.dates
+      .map((_, index) => index)
+      .filter((index) => mode === 'value' || data.series.every((series) => series.values[index] != null));
+    if (indices.length === 0) return null;
+    const totals = indices.map((index) => data.series.reduce((sum, series) => sum + (series.values[index] ?? 0), 0));
     const scaleMax = mode === 'weight' ? 1 : Math.max(...totals, 0);
     if (scaleMax <= 0) return null;
-    const x = (index: number) => (data.dates.length === 1 ? WIDTH / 2 : (index / (data.dates.length - 1)) * WIDTH);
-    const cumulative = data.dates.map(() => 0);
-    const layers = data.series.map((series, seriesIndex) => {
+    const x = (position: number) => (indices.length === 1 ? WIDTH / 2 : (position / (indices.length - 1)) * WIDTH);
+    const y = (value: number) => HEIGHT - (value / scaleMax) * HEIGHT;
+    const cumulative = indices.map(() => 0);
+    const layers = data.series.flatMap((series, seriesIndex) => {
       const lower = [...cumulative];
-      series.values.forEach((value, index) => {
-        const share = value ?? 0;
-        cumulative[index] += mode === 'weight' ? (totals[index] > 0 ? share / totals[index] : 0) : share;
+      const present = indices.map((index) => series.values[index] != null);
+      indices.forEach((index, position) => {
+        const share = series.values[index];
+        if (share == null) return;
+        cumulative[position] += mode === 'weight' ? (totals[position] > 0 ? share / totals[position] : 0) : share;
       });
-      const y = (value: number) => HEIGHT - (value / scaleMax) * HEIGHT;
-      const top = cumulative.map((value, index) => `${x(index)},${y(value)}`);
-      const bottom = lower.map((value, index) => `${x(index)},${y(value)}`).reverse();
-      return { key: series.key, color: CHART_COLORS[seriesIndex % CHART_COLORS.length], points: [...top, ...bottom].join(' ') };
+      const color = CHART_COLORS[seriesIndex % CHART_COLORS.length];
+      const segments: Array<{ key: string; color: string; points: string }> = [];
+      let start = 0;
+      while (start < indices.length) {
+        if (!present[start]) { start += 1; continue; }
+        let end = start;
+        while (end + 1 < indices.length && present[end + 1]) end += 1;
+        if (end > start) {
+          const positions = Array.from({ length: end - start + 1 }, (_, offset) => start + offset);
+          const top = positions.map((position) => `${x(position)},${y(cumulative[position])}`);
+          const bottom = positions.map((position) => `${x(position)},${y(lower[position])}`).reverse();
+          segments.push({ key: `${series.key}-${start}`, color, points: [...top, ...bottom].join(' ') });
+        }
+        start = end + 1;
+      }
+      return segments.map((segment) => ({ ...segment, seriesKey: series.key }));
     });
-    return { layers, totals };
+    const legend = data.series.map((series, seriesIndex) => ({
+      key: series.key,
+      color: CHART_COLORS[seriesIndex % CHART_COLORS.length],
+    }));
+    return { layers, legend };
   }, [data, mode]);
 
   const labelFor = (key: string) => (key === 'OTHERS' ? OTHERS_LABEL : key);
@@ -54,6 +78,9 @@ export default function CompositionPanel({ portfolioId }: { portfolioId: number 
     >
       {portfolioId === undefined ? <PanelState state="empty" emptyMessage="Portföy seçin" /> : (
         <PanelState state={query.state} notes={data?.notes} onRetry={query.reload} label="Pozisyon dağılımı geçmişi" emptyMessage="Geçmiş dağılım verisi yok">
+          {!stacked && data && data.dates.length > 0 && (
+            <p className="text-xs text-text-muted">Bu gösterim için eksiksiz veri yok.</p>
+          )}
           {stacked && data && (
             <>
               <svg viewBox={`0 0 ${WIDTH} ${HEIGHT}`} preserveAspectRatio="none" className="h-56 w-full" role="img" aria-label="Pozisyon dağılımının son 6 aydaki değişimi, yığılmış alan grafiği">
@@ -62,7 +89,7 @@ export default function CompositionPanel({ portfolioId }: { portfolioId: number 
                 ))}
               </svg>
               <ul className="mt-3 flex flex-wrap gap-3 text-xs">
-                {stacked.layers.map((layer) => (
+                {stacked.legend.map((layer) => (
                   <li key={layer.key} className="flex items-center gap-1.5 text-text-primary">
                     <span aria-hidden="true" className="h-2.5 w-2.5 rounded-full" style={{ backgroundColor: layer.color }} />
                     {labelFor(layer.key)}

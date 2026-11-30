@@ -2,6 +2,8 @@ package com.ozkaslibasar.financeproject.config;
 
 import com.ozkaslibasar.financeproject.adapter.outbound.client.yahoo.YahooStatementClientAdapter;
 import com.ozkaslibasar.financeproject.domain.port.outbound.AgentAnalysisAiPort;
+import com.ozkaslibasar.financeproject.domain.port.outbound.AssetMetadataPort;
+import com.ozkaslibasar.financeproject.domain.port.outbound.PortfolioPinPort;
 import com.ozkaslibasar.financeproject.domain.port.outbound.AssetDetailDataPort;
 import com.ozkaslibasar.financeproject.domain.port.outbound.AssetRepositoryPort;
 import com.ozkaslibasar.financeproject.domain.port.outbound.FinancialDataPort;
@@ -31,6 +33,8 @@ import com.ozkaslibasar.financeproject.domain.service.JournalTradeService;
 import com.ozkaslibasar.financeproject.domain.service.PriceIngestionService;
 import com.ozkaslibasar.financeproject.domain.service.PriceNormalizationService;
 import com.ozkaslibasar.financeproject.domain.service.PortfolioCsvImportService;
+import com.ozkaslibasar.financeproject.domain.service.PortfolioAnalyticsCalculator;
+import com.ozkaslibasar.financeproject.domain.service.PortfolioAnalyticsService;
 import com.ozkaslibasar.financeproject.domain.service.PortfolioLedgerService;
 import com.ozkaslibasar.financeproject.domain.service.PortfolioStateService;
 import com.ozkaslibasar.financeproject.domain.service.PriceRefreshService;
@@ -87,8 +91,9 @@ public class DomainConfig {
     @Bean
     public PriceRefreshService priceRefreshService(
             PriceRepositoryPort priceRepositoryPort,
-            FinancialDataPort financialDataPort) {
-        return new PriceRefreshService(priceRepositoryPort, financialDataPort);
+            FinancialDataPort financialDataPort,
+            Clock clock) {
+        return new PriceRefreshService(priceRepositoryPort, financialDataPort, clock);
     }
 
     @Bean
@@ -132,6 +137,24 @@ public class DomainConfig {
                                                        PortfolioStatePort portfolioStatePort) {
         return new PortfolioStateService(transactionPort, portfolioLedgerService, priceRepositoryPort,
                 assetRepositoryPort, portfolioPort, portfolioStatePort);
+    }
+
+    @Bean
+    public PortfolioAnalyticsCalculator portfolioAnalyticsCalculator(PortfolioLedgerService portfolioLedgerService) {
+        return new PortfolioAnalyticsCalculator(portfolioLedgerService);
+    }
+
+    @Bean
+    public PortfolioAnalyticsService portfolioAnalyticsService(PortfolioPort portfolioPort,
+                                                               PortfolioTransactionPort transactionPort,
+                                                               PortfolioPinPort portfolioPinPort,
+                                                               AssetMetadataPort assetMetadataPort,
+                                                               PriceRefreshService priceRefreshService,
+                                                               PortfolioLedgerService portfolioLedgerService,
+                                                               PortfolioAnalyticsCalculator calculator,
+                                                               Clock clock) {
+        return new PortfolioAnalyticsService(portfolioPort, transactionPort, portfolioPinPort, assetMetadataPort,
+                priceRefreshService, portfolioLedgerService, calculator, clock);
     }
 
     @Bean

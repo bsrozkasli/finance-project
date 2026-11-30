@@ -5,6 +5,8 @@ import com.ozkaslibasar.financeproject.domain.model.PriceLookup;
 import com.ozkaslibasar.financeproject.domain.port.outbound.FinancialDataPort;
 import com.ozkaslibasar.financeproject.domain.port.outbound.PriceRepositoryPort;
 
+import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
@@ -15,6 +17,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.TreeMap;
 
 /**
@@ -26,9 +29,20 @@ public class PriceRefreshService {
     private static final String LIVE_PRICE_RANGE = "5d";
 
     private final PriceRepositoryPort priceRepository;
+    private static final Duration REFRESH_MEMO_TTL = Duration.ofMinutes(10);
+
     private final FinancialDataPort financialDataPort;
+    private final Clock clock;
+    /** Last history refresh attempt per (symbol, interval, range); successes, failures and empty answers all count. */
+    private final Map<String, Instant> lastHistoryAttempt = new ConcurrentHashMap<>();
 
     public PriceRefreshService(PriceRepositoryPort priceRepository, FinancialDataPort financialDataPort) {
+        this(priceRepository, financialDataPort, Clock.systemUTC());
+    }
+
+    public PriceRefreshService(PriceRepositoryPort priceRepository, FinancialDataPort financialDataPort,
+                               Clock clock) {
+        this.clock = Objects.requireNonNull(clock, "clock must not be null");
         this.priceRepository = Objects.requireNonNull(priceRepository, "priceRepository must not be null");
         this.financialDataPort = Objects.requireNonNull(financialDataPort, "financialDataPort must not be null");
     }
@@ -68,7 +82,8 @@ public class PriceRefreshService {
         Instant now = Instant.now();
 
         List<PriceHistory> prices = priceRepository.findByAssetIdAndPeriod(normalizedSymbol, from, now);
-        if (shouldRefresh(prices, safeInterval, safeRange, now)) {
+        if (shouldRefresh(prices, safeInterval, safeRange, now)
+                && claimRefreshAttempt(normalizedSymbol, safeInterval, safeRange)) {
             List<PriceHistory> fetched = fetchAndPersist(normalizedSymbol, safeInterval, safeRange);
             if (!fetched.isEmpty()) {
                 prices = mergeByTimestamp(prices, fetched).stream()
@@ -78,6 +93,20 @@ public class PriceRefreshService {
             }
         }
         return prices;
+    }
+
+    /** True when no attempt for this key happened in the last 10 minutes; records the attempt either way it is taken. */
+    private boolean claimRefreshAttempt(String symbol, String interval, String range) {
+        Instant attemptAt = clock.instant();
+        boolean[] claimed = {false};
+        lastHistoryAttempt.compute(symbol + "|" + interval + "|" + range, (key, last) -> {
+            if (last == null || !attemptAt.isBefore(last.plus(REFRESH_MEMO_TTL))) {
+                claimed[0] = true;
+                return attemptAt;
+            }
+            return last;
+        });
+        return claimed[0];
     }
 
     private List<PriceHistory> fetchAndPersist(String symbol, String interval, String range) {

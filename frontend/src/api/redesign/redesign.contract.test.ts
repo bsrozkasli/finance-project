@@ -7,6 +7,7 @@ import { API_BASE_URL } from '../config';
 import { ApiError } from '../errors';
 import { apiClient } from '../http';
 import { server } from '../../test/server';
+import { loadContractFixture } from '../../test/contractFixtures';
 import * as fx from '../../test/redesignFixtures';
 import {
   fixtureByPath, redesignFixtureHandlers, redesignGetPaths, redesignUnavailableBody,
@@ -201,5 +202,42 @@ describe('redesign endpoint functions', () => {
     expect(summary.status).toBe('UNAVAILABLE');
     expect(summary.value).toBeUndefined();
     await expect(api.pinPortfolio(1, true)).rejects.toMatchObject({ status: 501 });
+  });
+});
+
+// Shared backend fixtures (docs/contracts/fixtures) parsed with the S1 zod schemas. Strict on the top
+// level so a field the backend adds without the schema declaring it fails here; nested objects are
+// non-strict (zod only applies .strict() to the object it is called on).
+describe('S1 backend fixtures', () => {
+  it('overview fixture parses strictly', () => {
+    expect(() => schemas.PortfolioOverviewSchema.strict().parse(loadContractFixture('redesign-portfolio-overview.json'))).not.toThrow();
+  });
+
+  it('pin fixture parses strictly', () => {
+    expect(() => schemas.PinStateSchema.strict().parse(loadContractFixture('redesign-portfolio-pin.json'))).not.toThrow();
+  });
+
+  it('summary fixture parses strictly', () => {
+    expect(() => schemas.PortfolioSummarySchema.strict().parse(loadContractFixture('redesign-portfolio-summary.json'))).not.toThrow();
+  });
+
+  it('allocation fixture parses strictly', () => {
+    expect(() => schemas.AllocationSchema.strict().parse(loadContractFixture('redesign-portfolio-allocation.json'))).not.toThrow();
+  });
+
+  it('gains fixture parses strictly', () => {
+    expect(() => schemas.GainsSchema.strict().parse(loadContractFixture('redesign-portfolio-gains.json'))).not.toThrow();
+  });
+
+  it('monthly-returns fixture parses strictly', () => {
+    expect(() => schemas.MonthlyReturnsSchema.strict().parse(loadContractFixture('redesign-portfolio-monthly-returns.json'))).not.toThrow();
+  });
+
+  it('holdings-analysis fixture parses strictly', () => {
+    expect(() => schemas.HoldingsAnalysisSchema.strict().parse(loadContractFixture('redesign-portfolio-holdings-analysis.json'))).not.toThrow();
+  });
+
+  it('composition-history fixture parses strictly', () => {
+    expect(() => schemas.CompositionHistorySchema.strict().parse(loadContractFixture('redesign-portfolio-composition-history.json'))).not.toThrow();
   });
 });

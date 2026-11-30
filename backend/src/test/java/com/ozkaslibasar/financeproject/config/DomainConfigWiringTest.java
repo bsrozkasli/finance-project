@@ -10,6 +10,8 @@ import com.ozkaslibasar.financeproject.domain.port.outbound.JournalTradePort;
 import com.ozkaslibasar.financeproject.domain.port.outbound.MarketCalendarPort;
 import com.ozkaslibasar.financeproject.domain.port.outbound.PortfolioCsvImportPort;
 import com.ozkaslibasar.financeproject.domain.port.outbound.PortfolioLedgerLockPort;
+import com.ozkaslibasar.financeproject.domain.port.outbound.AssetMetadataPort;
+import com.ozkaslibasar.financeproject.domain.port.outbound.PortfolioPinPort;
 import com.ozkaslibasar.financeproject.domain.port.outbound.PortfolioPort;
 import com.ozkaslibasar.financeproject.domain.port.outbound.PortfolioStatePort;
 import com.ozkaslibasar.financeproject.domain.port.outbound.PriceChartClientPort;
@@ -333,6 +335,18 @@ class DomainConfigWiringTest {
         @Bean
         Clock clock() {
             return Clock.systemUTC();
+        }
+
+        @Bean
+        AssetMetadataPort assetMetadataPort() {
+            // Mock rationale: provider-backed metadata boundary should not hit data-service in wiring tests.
+            return mock(AssetMetadataPort.class);
+        }
+
+        @Bean
+        PortfolioPinPort portfolioPinPort() {
+            // Mock rationale: persistence boundary is mocked to keep context test deterministic.
+            return mock(PortfolioPinPort.class);
         }
 
         @Bean
