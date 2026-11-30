@@ -70,3 +70,16 @@ several periods and sources and adds the two observation-time constraint tests. 
 new checks failed exactly those two tests. `ResearchEvidenceRestartReplayTest` closes the recording
 application context and replays every version from a new one on the same database. It runs in one JVM, so it
 is a context restart, not a new OS process.
+
+## Amendment (2026-11-30): PR #89 merge resolution
+
+**Decision input:** delegated to the implementing agent.
+
+PR #89 added its own `ResearchEvidenceRestartReplayTest` from a base older than the 2026-10-25 amendment, so it
+used the removed `EvidenceField` API and collided with the identity-bound test of the same name on `main`.
+**Decision:** keep `main`'s test and port only PR #89's additional assertions, read back from the restarted
+context: the revision has a new id, `revision` is the prior one plus 1, `previousId` names the prior snapshot,
+and the prior snapshot keeps its field order, its present value and its `PROVIDER_FAILED` missing field.
+**Why:** `main`'s version already proves equality after restart; the explicit checks make the second half of the
+Task 2 acceptance ("revising creates a new ID and preserves prior fields") readable without relying on record
+equality. **Cost if wrong:** none for production; test-only. **Reversal:** drop the added assertions.

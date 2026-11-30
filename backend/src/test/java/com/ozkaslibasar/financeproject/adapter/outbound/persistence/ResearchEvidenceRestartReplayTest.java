@@ -23,7 +23,8 @@ import java.util.List;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
- * EPIC-001 Task 2 acceptance: "restart/replay resolves the same version". The application context that recorded
+ * EPIC-001 Task 2 acceptance: "restart/replay resolves the same version; revising creates a new ID and preserves
+ * prior fields". The application context that recorded
  * the snapshots is closed, and a new context (new connection pool, Flyway validation, JPA metadata) is started
  * against the same database. Both run in this JVM, so this proves the database round-trip, not a new OS process.
  */
@@ -80,6 +81,18 @@ class ResearchEvidenceRestartReplayTest {
             assertThat(service.findById(first.id())).contains(first);
             assertThat(service.findById(second.id())).contains(second);
             assertThat(service.findLatest("RESTART")).contains(second);
+
+            // "Revising creates a new ID and preserves prior fields", read back from the new context.
+            ResearchEvidenceSnapshot replayedFirst = service.findById(first.id()).orElseThrow();
+            ResearchEvidenceSnapshot replayedSecond = service.findById(second.id()).orElseThrow();
+            assertThat(replayedSecond.id()).isNotEqualTo(replayedFirst.id());
+            assertThat(replayedSecond.revision()).isEqualTo(replayedFirst.revision() + 1);
+            assertThat(replayedSecond.previousId()).isEqualTo(replayedFirst.id());
+            assertThat(replayedFirst.fields()).extracting(ResearchEvidenceField::name).containsExactly("close", "volume");
+            assertThat(replayedFirst.fields().get(0).rawValue()).isEqualTo("100.00");
+            assertThat(replayedFirst.fields().get(1).rawValue()).isNull();
+            assertThat(replayedFirst.fields().get(1).missingReason()).isEqualTo(EvidenceMissingness.PROVIDER_FAILED);
+            assertThat(replayedSecond.fields().get(0).rawValue()).isEqualTo("101.00");
         }
     }
 }
