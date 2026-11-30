@@ -6,7 +6,6 @@ from typing import Iterable, Any
 
 import numpy as np
 import pandas as pd
-import yfinance as yf
 from pypfopt import EfficientFrontier, expected_returns
 from pypfopt.risk_models import CovarianceShrinkage
 
@@ -18,6 +17,8 @@ from app.models.portfolio import (
     OptimizationResponse,
     PortfolioMetrics,
 )
+from app.dependencies import get_resolver
+from app.services.price_history import fetch_close_matrix
 
 
 class PortfolioService:
@@ -34,33 +35,12 @@ class PortfolioService:
         if len(tickers) < cls.MIN_ASSETS:
             raise ValueError(f"At least {cls.MIN_ASSETS} assets are required for portfolio optimization")
 
-        end_date = pd.Timestamp.utcnow()
-        start_date = end_date - pd.Timedelta(days=lookback_days)
-
-        data = yf.download(
-            tickers=" ".join(tickers),
-            start=start_date.strftime("%Y-%m-%d"),
-            end=end_date.strftime("%Y-%m-%d"),
-            auto_adjust=False,
-            actions=False,
-            progress=False,
-        )
-
-        if data is None or data.empty:
-            raise ValueError("No historical price data was returned for the requested symbols")
-
-        if isinstance(data.columns, pd.MultiIndex):
-            if "Close" not in data.columns.get_level_values(0):
-                raise ValueError("No close prices were returned for the requested symbols")
-            prices = data["Close"].copy()
-        else:
-            if "Close" not in data.columns:
-                raise ValueError("No close prices were returned for the requested symbols")
-            prices = data["Close"].to_frame(name=tickers[0])
+        # Adjusted closes keep splits and dividends out of expected returns (ADR-0006 D5).
+        prices = fetch_close_matrix(get_resolver(), tickers, lookback_days=lookback_days, adjusted=True)
 
         prices = prices.dropna(how="all")
         if prices.empty:
-            raise ValueError("No usable close prices were returned for the requested symbols")
+            raise ValueError("No historical price data was returned for the requested symbols")
 
         missing_ratio = prices.isna().mean()
         prices = prices.loc[:, missing_ratio <= cls.MAX_MISSING_RATIO]
@@ -134,15 +114,13 @@ class PortfolioService:
 
         stress_test = None
         if request.stress_scenario:
-            stress_test_str = await cls._generate_stress_test(
+            stress_test_result = await cls._generate_stress_test(
                 list(mu.index),
                 weights,
                 request.stress_scenario,
+                portfolio_metrics,
             )
-            # stress_test_result expects dict[str, float] or None
-            # we can output the stress test as a dictionary map, or keep it None if no parser is available.
-            # since the models expect dict[str, float] | None, we keep it None or empty dict.
-            stress_test = {}
+            stress_test = stress_test_result
 
         return OptimizationResponse(
             asset_metrics=asset_metrics,
@@ -212,6 +190,26 @@ class PortfolioService:
         weights = ef.clean_weights()
         performance = ef.portfolio_performance(risk_free_rate=risk_free_rate)
         return weights, performance
+
+    @classmethod
+    def _inverse_volatility_weights(
+        cls,
+        cov: pd.DataFrame,
+        weight_bounds: tuple[float, float],
+    ) -> dict[str, float]:
+        """Compute inverse-volatility (risk parity) weights.
+
+        Each asset receives a weight proportional to the inverse of its
+        volatility (diagonal of the covariance matrix).  The result is then
+        clipped to *weight_bounds* and re-normalised to sum to 1.
+        """
+        variances = np.diag(cov.values)
+        inv_vol = 1.0 / np.sqrt(variances)
+        raw_weights = inv_vol / inv_vol.sum()
+
+        weight_series = pd.Series(raw_weights, index=cov.index)
+        bounded = cls._apply_weight_bounds(weight_series, weight_bounds)
+        return cls._clean_weights(bounded)
 
     @classmethod
     def _compute_asset_metrics(
@@ -287,7 +285,7 @@ class PortfolioService:
         if min_return == max_return:
             targets = [min_return]
         else:
-            targets = np.linspace(min_return, max_return, num=frontier_points)
+            targets = list(np.linspace(min_return, max_return, num=frontier_points))
 
         frontier: list[EfficientFrontierPoint] = []
         for target in targets:
@@ -317,7 +315,8 @@ class PortfolioService:
         symbols: list[str],
         weights: dict[str, float],
         scenario: str,
-    ) -> str | None:
+        metrics: PortfolioMetrics,
+    ) -> Any | None:
         try:
             from app.services.llm_insight_service import LlmInsightService
         except Exception:
@@ -328,14 +327,20 @@ class PortfolioService:
                 symbols=symbols,
                 weights=weights,
                 scenario=scenario,
+                returns=metrics.returns,
+                volatility=metrics.volatility,
+                sharpe=metrics.sharpe,
+                drawdown=metrics.drawdown,
             )
         except Exception:
             return None
 
-        if isinstance(result, str):
-            return result
-        if hasattr(result, "insight"):
-            return getattr(result, "insight")
+        if isinstance(result, dict):
+            from app.models.portfolio import StressTestResult
+            try:
+                return StressTestResult(**result)
+            except Exception:
+                return None
         return None
 
     @classmethod
@@ -406,3 +411,4 @@ class PortfolioService:
         else:
             sharpe = (expected_return - risk_free_rate) / volatility
         return expected_return, volatility, float(sharpe)
+

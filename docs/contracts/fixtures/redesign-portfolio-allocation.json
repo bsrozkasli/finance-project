@@ -1,0 +1,12 @@
+{
+  "status": "AVAILABLE",
+  "asOf": "2026-10-17T10:00:00Z",
+  "currency": "TRY",
+  "notes": ["cash is not modelled by the ledger"],
+  "total": 1500.5,
+  "limitWeight": 0.25,
+  "slices": [
+    {"key": "AAPL", "label": "AAPL", "value": 900.3, "weight": 0.6},
+    {"key": "MSFT", "label": "MSFT", "value": 600.2, "weight": 0.4}
+  ]
+}

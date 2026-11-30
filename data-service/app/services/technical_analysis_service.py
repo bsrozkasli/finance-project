@@ -6,6 +6,14 @@ import pandas_ta as ta
 from app.models.analysis import SentimentScore, TechnicalIndicators
 
 
+METRICS_ONLY_SYSTEM_PROMPT = (
+    "You are a financial analyst. "
+    "Use ONLY the provided pre-calculated metrics. "
+    "Never fetch external data. Never call external tools. Never recalculate metrics. "
+    "Interpret the metrics and provide concise analysis."
+)
+
+
 class TechnicalAnalysisService:
     MIN_CANDLES = 30
 
@@ -28,13 +36,16 @@ class TechnicalAnalysisService:
         frame["macd_signal"] = macd["MACDs_12_26_9"]
         frame["macd_histogram"] = macd["MACDh_12_26_9"]
 
-        bbands = ta.bbands(frame["close"], length=20, std=2)
+        bbands = ta.bbands(frame["close"], length=20, std=2)  # type: ignore[arg-type]
         frame["bb_lower"] = cls._first_series(bbands, "BBL_")
         frame["bb_middle"] = cls._first_series(bbands, "BBM_")
         frame["bb_upper"] = cls._first_series(bbands, "BBU_")
 
         frame["atr"] = ta.atr(frame["high"], frame["low"], frame["close"], length=14)
-        frame["sma"] = ta.sma(frame["close"], length=20)
+        frame["sma20"] = ta.sma(frame["close"], length=20)
+        frame["sma50"] = ta.sma(frame["close"], length=50)
+        frame["sma200"] = ta.sma(frame["close"], length=200)
+        frame["sma"] = frame["sma20"]
         frame["ema"] = ta.ema(frame["close"], length=20)
 
         last = frame.iloc[-1]
@@ -48,6 +59,9 @@ class TechnicalAnalysisService:
             bb_lower=cls._to_float(last.get("bb_lower")),
             atr=cls._to_float(last.get("atr")),
             sma=cls._to_float(last.get("sma")),
+            sma20=cls._to_float(last.get("sma20")),
+            sma50=cls._to_float(last.get("sma50")),
+            sma200=cls._to_float(last.get("sma200")),
             ema=cls._to_float(last.get("ema")),
         )
 
@@ -96,7 +110,9 @@ class TechnicalAnalysisService:
             return None
         if pd.isna(value):
             return None
-        return float(value)
+        if isinstance(value, (int, float)):
+            return float(value)
+        return float(str(value))
 
     @staticmethod
     def _first_series(frame: pd.DataFrame, prefix: str) -> pd.Series:

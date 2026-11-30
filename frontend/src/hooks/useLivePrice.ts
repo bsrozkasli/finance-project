@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react';
 import type { PriceHistory } from '../api/types';
 import { fetchPriceHistory } from '../api/client';
+import { isMarketOpen } from '../utils/market';
 
 export interface LivePrice {
   price: number;
@@ -13,6 +14,27 @@ export interface LivePrice {
   timestamp: string;
 }
 
+const intervalMs = () => (isMarketOpen() ? 30 * 1000 : 15 * 60 * 1000);
+
+const toLivePrice = (bars: PriceHistory[]): LivePrice | null => {
+  if (bars.length === 0) return null;
+  const latest = bars[bars.length - 1];
+  const prev = bars.length >= 2 ? bars[bars.length - 2] : null;
+  const prevClose = prev ? prev.close : latest.open;
+  const change = latest.close - prevClose;
+  const changePct = prevClose !== 0 ? (change / prevClose) * 100 : 0;
+  return {
+    price: latest.close,
+    open: latest.open,
+    high: latest.high,
+    low: latest.low,
+    volume: latest.volume,
+    change,
+    changePct,
+    timestamp: latest.timestamp,
+  };
+};
+
 export const useLivePrice = (symbol: string | null) => {
   const [data, setData] = useState<LivePrice | null>(null);
   const [loading, setLoading] = useState(false);
@@ -20,49 +42,40 @@ export const useLivePrice = (symbol: string | null) => {
 
   useEffect(() => {
     let cancelled = false;
+    let timeoutId: number | undefined;
 
     const load = async () => {
-      if (!symbol) {
-        if (!cancelled) setData(null);
-        return;
-      }
-
+      if (!symbol) return;
       setLoading(true);
       try {
-        // Fetch last 2 bars to compute change
-        const bars: PriceHistory[] = await fetchPriceHistory(symbol, '1d', '5d');
-        if (!cancelled && bars.length >= 1) {
-          const latest = bars[bars.length - 1];
-          const prev = bars.length >= 2 ? bars[bars.length - 2] : null;
-          const prevClose = prev ? prev.close : latest.open;
-          const change = latest.close - prevClose;
-          const changePct = prevClose !== 0 ? (change / prevClose) * 100 : 0;
-          setData({
-            price: latest.close,
-            open: latest.open,
-            high: latest.high,
-            low: latest.low,
-            volume: latest.volume,
-            change,
-            changePct,
-            timestamp: latest.timestamp,
-          });
-          setError(null);
-        } else if (!cancelled) {
-          setData(null);
-        }
-      } catch (err) {
+        const bars = await fetchPriceHistory(symbol, '1d', '5d');
+        const live = toLivePrice(bars);
         if (!cancelled) {
-          setError(err instanceof Error ? err.message : 'Failed to fetch');
-          setData(null);
+          setData(live);
+          setError(live ? null : 'Veri yok: fiyat bulunamadı');
         }
+      } catch {
+        if (!cancelled) setError('Son fiyat yüklenemedi');
       } finally {
-        if (!cancelled) setLoading(false);
+        if (!cancelled) {
+          setLoading(false);
+          timeoutId = window.setTimeout(load, intervalMs());
+        }
       }
     };
 
-    load();
-    return () => { cancelled = true; };
+    if (symbol) {
+      void load();
+    } else {
+      setData(null);
+      setError(null);
+      setLoading(false);
+    }
+
+    return () => {
+      cancelled = true;
+      if (timeoutId) window.clearTimeout(timeoutId);
+    };
   }, [symbol]);
 
   return { data, loading, error };

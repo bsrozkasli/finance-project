@@ -33,6 +33,30 @@ services:
       - app-network
     restart: unless-stopped
 
+  postgres-exporter:
+    image: prometheuscommunity/postgres-exporter:v0.15.0
+    container_name: finance_postgres_exporter
+    environment:
+      DATA_SOURCE_NAME: postgresql://${DB_USERNAME:-finance_user}:${DB_PASSWORD:?DB_PASSWORD must be set in .env}@postgres:5432/${DB_NAME:-financedb}?sslmode=disable
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - app-network
+    restart: unless-stopped
+
+  redis-exporter:
+    image: oliver006/redis_exporter:v1.61.0
+    container_name: finance_redis_exporter
+    environment:
+      REDIS_ADDR: redis://redis:6379
+    depends_on:
+      redis:
+        condition: service_healthy
+    networks:
+      - app-network
+    restart: unless-stopped
+
   data-service:
     build:
       context: ./data-service
@@ -40,6 +64,14 @@ services:
       - "8000:8000"
     env_file:
       - .env
+    environment:
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health/providers', timeout=5).read()"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
     networks:
       - app-network
     restart: unless-stopped
@@ -62,15 +94,36 @@ services:
     container_name: finance_grafana
     ports:
       - "3000:3000"
+    environment:
+      GF_METRICS_ENABLED: true
+      GF_METRICS_DISABLE_TOTAL_STATS: false
+    volumes:
+      - grafana_data:/var/lib/grafana
+      - ./infra/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./infra/grafana/dashboards:/var/lib/grafana/dashboards:ro
+    depends_on:
+      - prometheus
     networks:
       - app-network
     restart: unless-stopped
 
+  mongodb:
+    image: mongo:7-jammy
+    container_name: finance_mongodb
+    ports:
+      - "27017:27017"
+    volumes:
+      - mongodb_data:/data/db
+    networks:
+      - app-network
+    restart: unless-stopped
 
 volumes:
   postgres_data:
-    driver: local
+  mongodb_data:
+  grafana_data:
 
 networks:
   app-network:
     driver: bridge
+

@@ -14,7 +14,7 @@ spring:
 
   jpa:
     hibernate:
-      ddl-auto: update
+      ddl-auto: validate
     show-sql: false
     open-in-view: false
     properties:
@@ -22,7 +22,17 @@ spring:
         dialect: org.hibernate.dialect.PostgreSQLDialect
         format_sql: true
 
+  flyway:
+    enabled: true
+    baseline-on-migrate: ${FLYWAY_BASELINE_ON_MIGRATE:true}
+    baseline-version: 4
+    clean-disabled: true
+    validate-on-migrate: true
+    out-of-order: ${FLYWAY_OUT_OF_ORDER:true}
+
   data:
+    mongodb:
+      uri: ${MONGO_URI:mongodb://localhost:27017/financedb}
     redis:
       host: ${REDIS_HOST:localhost}
       port: ${REDIS_PORT:6379}
@@ -30,20 +40,25 @@ spring:
 
   cache:
     type: redis
-    redis:
-      time-to-live: 60000
 
 server:
   port: 8080
 
-fmp:
-  api:
-    key: ${FMP_API_KEY}
-    url: https://financialmodelingprep.com/stable
-
-# FastAPI data-service base URL (yfinance proxy)
+# FastAPI data-service base URL (yfinance/Tiingo/Finnhub proxy)
 data-service:
   base-url: ${DATA_SERVICE_URL:http://localhost:8000}
+  http:
+    connect-timeout: 3s
+    read-timeout: 60s
+
+tiingo:
+  api-key: ${TIINGO_API_KEY:}
+
+finnhub:
+  api-key: ${FINNHUB_API_KEY:}
+
+agent-analysis:
+  cache-ttl-minutes: 15
 
 feign:
   client:
@@ -53,7 +68,41 @@ feign:
   circuitbreaker:
     enabled: true
 
+# Resilience4j finnhubApi instance (30 req/s free tier limit)
+resilience4j:
+  ratelimiter:
+    instances:
+      finnhubApi:
+        limitForPeriod: 30
+        limitRefreshPeriod: 1s
+        timeoutDuration: 5s
+  retry:
+    instances:
+      finnhubApi:
+        maxAttempts: 3
+        waitDuration: 1s
+        enableExponentialBackoff: true
+        exponentialBackoffMultiplier: 2
+        retryExceptions:
+          - org.springframework.web.client.HttpClientErrorException$TooManyRequests
+          - java.net.SocketTimeoutException
+          - java.net.ConnectException
+  circuitbreaker:
+    instances:
+      finnhubApi:
+        slidingWindowSize: 10
+        failureRateThreshold: 50
+        waitDurationInOpenState: 30s
+        permittedNumberOfCallsInHalfOpenState: 3
+  bulkhead:
+    instances:
+      finnhubApi:
+        maxConcurrentCalls: 10
+
 management:
+  tracing:
+    sampling:
+      probability: 1.0
   endpoints:
     web:
       exposure:
@@ -64,6 +113,27 @@ management:
     health:
       show-details: always
   metrics:
+    tags:
+      application: finance-project
+    distribution:
+      percentiles-histogram:
+        http.server.requests: true
+        finance.http.server.request.duration.seconds: true
+      slo:
+        http.server.requests: 50ms,100ms,250ms,500ms,1s,2s,5s
+        finance.http.server.request.duration.seconds: 50ms,100ms,250ms,500ms,1s,2s,5s
     export:
       prometheus:
-        enabled: true
+        enabled: true
+
+springdoc:
+  api-docs:
+    path: /api-docs
+  swagger-ui:
+    path: /swagger-ui.html
+  paths-to-match: /api/v1/**
+
+
+logging:
+  pattern:
+    level: '%5p [requestId:%X{requestId:-none}]'

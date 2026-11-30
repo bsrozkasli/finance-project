@@ -1,0 +1,25 @@
+{
+  "status": "AVAILABLE",
+  "asOf": "2026-10-17T10:00:00Z",
+  "currency": "TRY",
+  "notes": ["cash is not modelled by the ledger"],
+  "cashWeight": null,
+  "items": [
+    {
+      "symbol": "AAPL",
+      "name": "Apple Inc.",
+      "sector": "Technology",
+      "quantity": 10,
+      "avgCost": 90,
+      "price": 110,
+      "value": 1100,
+      "weight": 0.6,
+      "weightDelta1M": 2.5,
+      "return1D": 0.01,
+      "return1W": 0.02,
+      "return1M": 0.03,
+      "pnl": 200,
+      "pnlPct": 0.2222
+    }
+  ]
+}

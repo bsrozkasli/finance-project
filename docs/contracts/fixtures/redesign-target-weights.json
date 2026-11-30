@@ -1,0 +1,12 @@
+{
+  "status": "AVAILABLE",
+  "asOf": "2026-11-30T10:00:00Z",
+  "currency": "TRY",
+  "notes": ["default policy: equal weight with a 5% cash target"],
+  "isDefault": true,
+  "targets": [
+    {"key": "HS1", "weight": 0.475},
+    {"key": "HS2", "weight": 0.475},
+    {"key": "CASH", "weight": 0.05}
+  ]
+}

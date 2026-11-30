@@ -1,38 +1,73 @@
-# AGENTS.md
+# Finance Project Agent Instructions
 
-## Project shape
-- Monorepo with 3 runtime parts: `backend/` (Spring Boot 3.4 + Java 17), `data-service/` (FastAPI), and `frontend/` (Vite + React + TypeScript).
-- Main flow: `frontend/src/api/client.ts` calls the Spring backend on `http://localhost:8080/api/v1`; the backend then reads/writes PostgreSQL, caches in Redis, and can call the local FastAPI data-service or the external FMP API.
-- Dev ports are fixed in code/config: backend `8080`, data-service `8000`, Vite `5173`, Postgres `5433`, Redis `6379`.
+<!-- bmad:context -->
+<!-- Verified 2026-10-01 against 3e1b63b. Managed by bmad-project-context. -->
 
-## Architecture rules to preserve
-- Backend follows hexagonal architecture: pure domain in `backend/src/main/java/.../domain`, ports in `domain/port/outbound`, Spring adapters in `adapter/*`.
-- Keep domain models framework-free: see `domain/model/Asset.java` and `domain/model/PriceHistory.java` (both enforce invariants in constructors).
-- Register pure use cases through `backend/src/main/java/.../config/DomainConfig.java`; do not add Spring annotations to domain services unless the pattern changes project-wide.
-- Prefer MapStruct mappers over hand-written mapping in controllers/adapters (`adapter/**/mapper/*`).
+## Finance Project
 
-## Cross-service behavior
-- `PriceController` implements lazy history loading: it reads from DB first, then falls back to `DataServicePriceAdapter`, then persists the fetched series.
-- `AssetController` batch-adds symbols, tries FMP metadata first, and falls back to a minimal `STOCK` asset when FMP returns nothing.
-- `data-service/main.py` and `app/routers/analysis.py` are read-only analytics/proxy endpoints built on `yfinance` + `pandas-ta`; technical analysis requires at least 30 candles (`TechnicalAnalysisService.MIN_CANDLES`).
+Brownfield investment research and portfolio decision-support monorepo with
+Spring Boot, FastAPI, and React runtimes. `SPEC.md` defines verified current
+behavior; `docs/product/PRD.md` defines target product behavior. Architecture
+decisions live in `docs/adr/`.
 
-## Configuration and environment
-- Backend reads `.env` at startup via `dotenv-java` in `FinanceProjectApplication.java`; the expected variables are listed in `.env.example` (`DB_*`, `REDIS_*`, `FMP_API_KEY`).
-- Backend config lives in `backend/src/main/resources/application.yml`; Redis cache is enabled there and `WebConfig` allows the Vite dev server origin for `/api/**`.
-- `docker-compose.yml` spins up Postgres, Redis, and the FastAPI data-service for local development.
+## Policy
 
-## Testing/workflow commands
-- Backend: run from `backend/` with Maven wrapper; use `mvnw test` for the full suite. Tests mix Mockito unit tests, `@WebMvcTest` controller slices, and `@SpringBootTest` integration tests with Testcontainers/WireMock.
-- Data-service: run from `data-service/` with `pytest`; the existing tests exercise `TechnicalAnalysisService` directly.
-- Frontend: run from `frontend/` with `npm run lint` and `npm run build` (build is `tsc -b && vite build`).
+- For repository guidance use: `AGENTS.md` > `SPEC.md` and its listed companions
+  > other documents > code comments.
+- When sources conflict, prefer the stricter rule for architecture, contract
+  compatibility, data integrity, financial correctness, and provider degradation.
+  Stop and ask if the conflict cannot be resolved safely.
+- Work on a task branch; never commit or push directly to `main` or `release/*`.
+  Protected branches are reached through a reviewed PR.
+- Preserve unrelated working-tree changes and exclude them from scoped commits.
+- Never fabricate market data, metadata, news, analysis, research, or AI output.
+- Never commit or expose secrets, provider credentials, `.env`, build output,
+  dependency directories, or generated junk.
+- Preserve endpoint paths and DTO fields unless every consumer changes together.
+- Applied Flyway migrations are immutable; create a new migration for schema changes.
 
-## Frontend conventions
-- `frontend/src/index.css` defines the design tokens; keep new UI consistent with those CSS variables.
-- Axios base URL is hard-coded in `frontend/src/api/client.ts`; if backend routing changes, update this file and the Vite proxy in `frontend/vite.config.ts` together.
-- `Dashboard.tsx` composes the page from `AssetGrid`, `ChartOverlay`, and `RightSidebar`; state is lifted there, while hooks own data fetching.
+## Where Things Are
 
-## When editing
-- Preserve endpoint shapes and DTO field names unless you also update the frontend consumers.
-- Keep scheduled jobs thin: `PriceIngestionJob` should delegate to `PriceIngestionUseCase` only.
-- Update or add tests near the touched layer using the existing style and fixture patterns.
+- Current-system kernel: `SPEC.md`
+- Architecture or runtime boundaries:
+  `docs/spec/current-system/architecture.md`
+- Frontend UI, routing, design tokens, component ownership, or accessibility:
+  `docs/spec/current-system/architecture.md`
+- Endpoint, DTO, browser-route, response, or error contracts:
+  `docs/spec/current-system/contracts.md`
+- Domain models, financial calculations, persistence, or migrations:
+  `docs/spec/current-system/domain-and-data.md`
+- Providers, caches, configuration, security, degradation, or observability:
+  `docs/spec/current-system/operations.md`
+- Tests, smoke scenarios, bug reporting, CI, or release readiness:
+  `docs/agent/verification.md`
+- Product scope and target behavior: `docs/product/PRD.md`
+- Architecture decisions: `docs/adr/`
 
+## Running and Verifying
+
+- Read the task-triggered reference above before editing the affected behavior.
+- Run every touched runtime's required checks and the applicable smoke scenarios
+  from `docs/agent/verification.md`.
+- Make no completion or release-readiness claim without fresh command evidence.
+- In test-only tasks, do not change production source; record genuine failures
+  using the bug-reporting contract in `docs/agent/verification.md`.
+- Never call live financial providers from automated tests; use boundary stubs.
+- Keep commits atomic and use Conventional Commits with the documented scopes.
+
+## Conventions That Differ From Defaults
+
+- Keep backend domain code framework-free; reach infrastructure through ports and
+  register pure domain services in `DomainConfig.java`.
+- Keep controllers and scheduled adapters thin; business logic belongs in domain
+  services or use cases.
+- Normal frontend application flows go through the Spring backend, not directly
+  to the data-service.
+- Keep data-service analytics read-only unless a persistence architecture is
+  explicitly approved.
+- Agent reasoning receives prepared metrics only and preserves the documented
+  sequential analyst order.
+- Represent provider failure explicitly as unavailable, insufficient, empty,
+  partial, or stale data; never replace missing evidence with synthetic values.
+
+<!-- /bmad:context -->
