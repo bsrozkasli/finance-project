@@ -73,7 +73,9 @@ is not implemented and must not be described as a current runtime capability.
 
 The data-service `MarketDataResolver` tries active providers in registration order,
 records empty/error transitions, blacklists repeatedly failing providers, and
-periodically probes recovery. An empty list or `None` after the chain is valid
+periodically probes recovery. Only errors count toward the blacklist threshold;
+an empty response is counted in the empty/fallback metrics but neither adds to
+nor resets a provider's error count. An empty list or `None` after the chain is valid
 degradation; it is not replaced with sample data.
 
 Price-history consumers state adjustment explicitly (ADR-0006): `/api/v1/prices`
