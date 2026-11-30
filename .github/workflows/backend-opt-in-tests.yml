@@ -39,6 +39,11 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-maven-
 
+      - name: Pin Docker API version for Testcontainers
+        # See backend.yml: Testcontainers 1.20.6 defaults to an API version the
+        # runner's Docker engine rejects.
+        run: echo "api.version=1.44" > ~/.docker-java.properties
+
       - name: Make Maven wrapper executable
         working-directory: backend
         run: chmod +x ./mvnw

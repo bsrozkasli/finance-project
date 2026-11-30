@@ -233,6 +233,14 @@ class CoreSystemIntegrationTest {
                 """, String.class);
         assertThat(nullableJournalMarketColumns).contains("current_price", "market_value", "pnl", "return_pct");
 
+        List<String> portfolioPinnedColumn = jdbcTemplate.queryForList("""
+                SELECT column_name
+                FROM information_schema.columns
+                WHERE table_schema = 'public' AND table_name = 'portfolios'
+                  AND column_name = 'pinned' AND is_nullable = 'NO'
+                """, String.class);
+        assertThat(portfolioPinnedColumn).containsExactly("pinned");
+
         String currentVersion = jdbcTemplate.queryForObject("""
                 SELECT version
                 FROM flyway_schema_history
@@ -240,7 +248,7 @@ class CoreSystemIntegrationTest {
                 ORDER BY installed_rank DESC
                 LIMIT 1
                 """, String.class);
-        assertThat(currentVersion).isEqualTo("12");
+        assertThat(currentVersion).isEqualTo("13");
     }
 
     private long countRows(String table) {
