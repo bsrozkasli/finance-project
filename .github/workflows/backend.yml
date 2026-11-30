@@ -37,11 +37,28 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-maven-
 
+      - name: Pin Docker API version for Testcontainers
+        # Testcontainers 1.20.6 defaults to Docker API 1.32; the runner's Docker
+        # engine requires at least 1.40, so without this every Testcontainers
+        # test is skipped (disabledWithoutDocker) and CI stays green.
+        run: echo "api.version=1.44" > ~/.docker-java.properties
+
       - name: Run backend tests
         working-directory: backend
         run: |
           chmod +x ./mvnw
           ./mvnw test -B --no-transfer-progress
+
+      - name: Fail if Testcontainers tests were skipped
+        # Tripwire: a migration test must have run against a real database.
+        working-directory: backend/target/surefire-reports
+        run: |
+          report=TEST-com.ozkaslibasar.financeproject.adapter.outbound.persistence.UnresolvedAssetTypeMigrationTest.xml
+          test -f "$report" || { echo "::error::$report missing"; exit 1; }
+          if grep -q 'skipped="[1-9]' "$report"; then
+            echo "::error::Testcontainers tests were skipped: Docker was not reachable"
+            exit 1
+          fi
 
       - name: Upload backend test reports
         if: always()

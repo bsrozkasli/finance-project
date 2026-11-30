@@ -77,6 +77,10 @@ Docker is required for full backend integration evidence. The current
 Testcontainers suites use `disabledWithoutDocker=true`, so an unavailable Docker
 daemon can skip those classes instead of failing the Maven run; report those skips
 and do not claim complete integration coverage from that run.
+Testcontainers 1.20.6 defaults to Docker API 1.32, which current Docker engines
+reject. Locally, put `api.version=1.44` in `~/.docker-java.properties`. `backend-ci`
+writes the same file before the tests run, and its tripwire step fails the job if
+`UnresolvedAssetTypeMigrationTest` was skipped.
 
 For financial calculations, cover zero, negative, very large, and precision or
 rounding boundaries whenever the input domain permits them. Expected results must
