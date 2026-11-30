@@ -111,14 +111,6 @@ def test_success_resets_consecutive_failures(scripted_provider, bars):
     assert health.consecutive_failures == 1
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason=(
-        "AMBIGUOUS_BEHAVIOR: _record_empty documents empty responses as soft failures that "
-        "do not blacklist, but it increments the counter _record_failure compares with "
-        "_FAILURE_THRESHOLD, so two empties plus one error blacklist the provider."
-    ),
-)
 def test_empty_responses_do_not_count_toward_blacklist_threshold(scripted_provider):
     provider = scripted_provider("fx-ambiguous-empty", ohlcv=[])
     resolver = MarketDataResolver([provider])
@@ -128,7 +120,24 @@ def test_empty_responses_do_not_count_toward_blacklist_threshold(scripted_provid
     provider.ohlcv = RuntimeError("single error")
     resolver.get_ohlcv(SYMBOL)
 
-    assert resolver.get_provider_health("fx-ambiguous-empty").status is ProviderStatus.DEGRADED
+    health = resolver.get_provider_health("fx-ambiguous-empty")
+    assert health.status is ProviderStatus.DEGRADED
+    assert health.consecutive_failures == 1
+
+
+def test_empty_response_does_not_reset_error_count(scripted_provider):
+    provider = scripted_provider("fx-empty-no-reset", ohlcv=RuntimeError("first error"))
+    resolver = MarketDataResolver([provider])
+    resolver.get_ohlcv(SYMBOL)
+    resolver.get_ohlcv(SYMBOL)
+
+    provider.ohlcv = []
+    resolver.get_ohlcv(SYMBOL)
+
+    provider.ohlcv = RuntimeError("third error")
+    resolver.get_ohlcv(SYMBOL)
+
+    assert resolver.get_provider_health("fx-empty-no-reset").status is ProviderStatus.BLACKLISTED
 
 
 def test_blacklisted_provider_recovers_after_healthy_probe(scripted_provider, monkeypatch):
