@@ -60,8 +60,11 @@ class PortfolioAnalyticsServiceTest {
     void setUp() {
         PortfolioLedgerService ledger =
                 new PortfolioLedgerService(mock(PortfolioTransactionPort.class), mock(PortfolioLedgerLockPort.class));
-        service = new PortfolioAnalyticsService(portfolioPort, transactionPort, pinPort, metadataPort, priceRefresh,
-                ledger, new PortfolioAnalyticsCalculator(ledger), Clock.fixed(NOW, ZoneOffset.UTC));
+        PortfolioAnalyticsCalculator calculator = new PortfolioAnalyticsCalculator(ledger);
+        PortfolioSnapshotReader reader =
+                new PortfolioSnapshotReader(transactionPort, metadataPort, priceRefresh, ledger, calculator);
+        service = new PortfolioAnalyticsService(portfolioPort, transactionPort, pinPort, reader, ledger, calculator,
+                Clock.fixed(NOW, ZoneOffset.UTC));
         when(portfolioPort.findByUserId(USER)).thenReturn(portfolios);
         when(pinPort.findPinnedIds(USER)).thenReturn(Set.of());
         when(metadataPort.fetchMetadata(anyString())).thenReturn(Optional.empty());

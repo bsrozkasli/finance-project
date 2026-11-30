@@ -36,6 +36,7 @@ import com.ozkaslibasar.financeproject.domain.service.PortfolioCsvImportService;
 import com.ozkaslibasar.financeproject.domain.service.PortfolioAnalyticsCalculator;
 import com.ozkaslibasar.financeproject.domain.service.PortfolioAnalyticsService;
 import com.ozkaslibasar.financeproject.domain.service.PortfolioLedgerService;
+import com.ozkaslibasar.financeproject.domain.service.PortfolioSnapshotReader;
 import com.ozkaslibasar.financeproject.domain.service.PortfolioStateService;
 import com.ozkaslibasar.financeproject.domain.service.PriceRefreshService;
 import com.ozkaslibasar.financeproject.domain.service.ResearchEvidenceService;
@@ -145,16 +146,25 @@ public class DomainConfig {
     }
 
     @Bean
+    public PortfolioSnapshotReader portfolioSnapshotReader(PortfolioTransactionPort transactionPort,
+                                                           AssetMetadataPort assetMetadataPort,
+                                                           PriceRefreshService priceRefreshService,
+                                                           PortfolioLedgerService portfolioLedgerService,
+                                                           PortfolioAnalyticsCalculator calculator) {
+        return new PortfolioSnapshotReader(transactionPort, assetMetadataPort, priceRefreshService,
+                portfolioLedgerService, calculator);
+    }
+
+    @Bean
     public PortfolioAnalyticsService portfolioAnalyticsService(PortfolioPort portfolioPort,
                                                                PortfolioTransactionPort transactionPort,
                                                                PortfolioPinPort portfolioPinPort,
-                                                               AssetMetadataPort assetMetadataPort,
-                                                               PriceRefreshService priceRefreshService,
+                                                               PortfolioSnapshotReader snapshotReader,
                                                                PortfolioLedgerService portfolioLedgerService,
                                                                PortfolioAnalyticsCalculator calculator,
                                                                Clock clock) {
-        return new PortfolioAnalyticsService(portfolioPort, transactionPort, portfolioPinPort, assetMetadataPort,
-                priceRefreshService, portfolioLedgerService, calculator, clock);
+        return new PortfolioAnalyticsService(portfolioPort, transactionPort, portfolioPinPort, snapshotReader,
+                portfolioLedgerService, calculator, clock);
     }
 
     @Bean
