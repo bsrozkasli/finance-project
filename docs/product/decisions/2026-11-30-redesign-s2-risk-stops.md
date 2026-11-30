@@ -6,7 +6,7 @@
 
 **Scope:** The seven `Risk and stops` routes, the migration `V14__portfolio_stop_levels_and_target_weights.sql`, the extraction of `PortfolioSnapshotReader` from the S1 service, and `aggregate.criticalRiskCount` in the S1 overview. Plan: `docs/superpowers/plans/2026-11-30-redesign-s2-risk-stops-backend.md`.
 
-**State:** Decided; implementation in progress on `feat/redesign-s2-risk-stops`.
+**State:** Implemented on `feat/redesign-s2-risk-stops`; documented in `docs/spec/current-system/contracts.md`, `domain-and-data.md` and `operations.md`.
 
 ## Decisions
 
@@ -60,6 +60,69 @@
 18. **S2 is based on `chore/ci-testcontainers` (PR #94).**
     - Why: S2 adds a migration, and without #94, CI would skip every migration and adapter test.
 19. **Alert titles and messages are Turkish.** The frontend prints `title` and `message` verbatim, and X-9 makes UI copy Turkish. Enum codes stay English.
+
+20. **An earnings calendar outage is now visible to risk alerts.**
+    - The problem: `DataServiceMarketCalendarAdapter.fetchEarnings` caught every exception and returned an empty list, so an outage looked like "no earnings". AGENTS.md requires provider failure to be explicit.
+    - The fix:
+      - `MarketCalendarPort` has a new default method, `fetchEarningsResult`, returning `ProviderFetch`. This is the same pattern as `ResearchDataPort`.
+      - The adapter overrides it and classifies exceptions with `DataServiceOutcomes.fromException`.
+      - Risk alerts treat any outcome other than OK or EMPTY as a failed fetch.
+    - `fetchEarnings` and `GET /calendar/earnings` are unchanged.
+    - Cost if wrong: one adapter method.
+
+### Implementation rulings (2026-11-30)
+
+These are choices the implementing subagents made where the plan was silent. They were reviewed by the coordinating agent.
+
+21. **Stop status uses the rounded distance.** The bucket is decided on the scale-6 rounded distance, so the displayed distance and status always agree.
+    - A newest close that is not positive gives `NA`.
+    - `price` and `level` are returned unrounded.
+22. **A foreign-currency holding still gets stop alerts.** S1 leaves it unpriced, so its `DEEP_LOSS` is skipped with `no price`, but its stop distance is evaluated (decision 2).
+    - The `STOP_BREACHED` skip entry appears only when the stop item is `NA`.
+    - A priced holding with zero cost basis skips `DEEP_LOSS` with the reason `no cost basis`.
+23. **Ordering and tie-breaks.**
+    - Alerts: severity, code, symbol (nulls last), `observed` descending, message.
+    - Skipped entries: rule, symbol (nulls last), reason.
+    - Stop items: `portfolioId` is the final tie-break.
+24. **Earnings.**
+    - One `UPCOMING_EARNINGS` alert per symbol, using the earliest date in the window.
+    - Symbols match case-insensitively. Events for symbols not held are ignored.
+    - Dates are parsed strictly as ISO.
+    - The port is not called when nothing is held.
+25. **Validation order and rounding.**
+    - Stop levels are rounded to scale 6. A level that rounds to 0 or less gives `levels must be positive`.
+    - Stop checks run in this order: at least one level, then positive, then open position.
+    - Target checks each run over the whole list, in the message order of the plan. The sum is checked on scale-6 weights with a tolerance of 0.0001, inclusive.
+    - On PUTs, 404 is checked before 422.
+    - On `upcoming` and `rebalance`, parameter errors (400) are checked before any load.
+26. **Body edge cases.**
+    - A PUT target-weights body without `targets` returns 400 `targets is required`, the same as S1's pin PUT.
+    - An empty array returns 422.
+    - A stop-levels body `{}` returns 422 `at least one level is required`.
+27. **Rebalance arithmetic uses the rounded values.** `gapPp` and `notionalToClose` are computed from the scale-6 `t'` and `current`, so the displayed numbers add up.
+    - Direction uses the scale-4 `gapPp`.
+    - A holdings value of 0 counts as not measurable.
+28. **Stored targets need no prices.** `targetWeights` with stored rows, and `putTargetWeights`, make no price fetch. The default policy and rebalance load the full snapshot.
+29. **`criticalRiskCount` at the edges.**
+    - It is 0 when there are no portfolios.
+    - It is omitted (null) when the overview answers `UNAVAILABLE` because of a market or `riskLevel` filter, since no portfolio was evaluated.
+30. **The stop PUT response is built from the validated row** rather than a re-read.
+31. **`upcoming` edge cases.** `pinned=false` returns every portfolio. When no portfolio matches, the answer is `EMPTY` with `currency null` and no note.
+32. **Rebalance notes.**
+    - The response echoes `thresholdPp`.
+    - In the `EMPTY` case the notes are only the snapshot notes.
+    - Otherwise, the rebalance cash note replaces the snapshot cash note.
+    - With stored targets and nothing held, `direction` follows the threshold and `notionalToClose` is null.
+33. **Risk-alert notes are unfiltered.** They carry the snapshot notes, including the cash note, and then the UI2-Q6 note. `riskScore` is an integer on the wire.
+34. **Unused actions.** `AlertAction` also has `ADD_NOTE` and `NONE`, as in the proposed contract. Neither is emitted.
+35. **Known gap.** When the data-service answers `200 []` because it lacks a key or its upstream failed, the result reads as `EMPTY`, not as a failure. Making that visible needs a data-service contract change.
+
+### Known costs and follow-ups
+
+- **A stop PUT loads the whole portfolio snapshot.** That fetches prices for every holding, only to check that the position is open. Narrowing it needs a reader change.
+- **`upcoming` values every matching portfolio,** including those without stored stops, because the currency set needs them.
+- **A real ticker named `CASH` would collide with the cash target key.**
+- **The default-target note is added even when the result is `EMPTY`.**
 
 ## Cost if wrong
 
