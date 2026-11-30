@@ -23,6 +23,7 @@
     "portfolioCount": 1,
     "value": 1500.5,
     "dayChange": 20.25,
-    "dayChangePct": 0.013681
+    "dayChangePct": 0.013681,
+    "criticalRiskCount": 1
   }
 }

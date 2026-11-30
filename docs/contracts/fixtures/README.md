@@ -34,7 +34,7 @@ non-null, add a backend shape test for the endpoint, and add a frontend schema t
 | `agent-analysis.json` | `GET /agent-analysis/{ticker}`, `OK` status: `decision_status` `{status: "OK", reason: null}` with decision and confidence (frontend: schema-only test in `contract.test.ts`) |
 | `agent-analysis-failed.json` | Same route, `FAILED` status: `decision` and `confidence` are `null`, `decision_status.reason` carries the data-service reason code, `portfolio_manager_reasoning` is still returned (a `null` `decision_status` means unknown and is covered by a controller test) |
 | `journal-trade.json` | One element of `GET /journal/trades` `content[]` (also `POST`/`PUT` bodies): an open trade priced from a stored price (`priceStatus` `STALE`, `priceAsOf` ISO instant). A closed trade has the same shape with `closedAt` set, `status` `CLOSED` and `priceAsOf`/`priceStatus` both `null`; `POST`/`PUT` responses also carry both `null` (frontend: schema-only test in `contract.test.ts`) |
-| `redesign-portfolio-overview.json` | `GET /portfolios/overview` (redesign S1; `market` and `aggregate.criticalRiskCount` are omitted when null; `riskScore`/`riskLevel` are `null` until slice S2) |
+| `redesign-portfolio-overview.json` | `GET /portfolios/overview` (redesign S1; `market` is omitted when null; `aggregate.criticalRiskCount` is the number of portfolios with a breached stop loss and is always present since S2; card `riskScore`/`riskLevel` stay `null` until the risk score is confirmed, UI2-Q6) |
 | `redesign-portfolio-pin.json` | `PUT /portfolios/{portfolioId}/pin` |
 | `redesign-portfolio-summary.json` | `GET /portfolios/{portfolioId}/summary` (`cash` is always `null`: the ledger does not model cash) |
 | `redesign-portfolio-allocation.json` | `GET /portfolios/{portfolioId}/allocation?by=HOLDING|SECTOR` |
@@ -42,3 +42,8 @@ non-null, add a backend shape test for the endpoint, and add a frontend schema t
 | `redesign-portfolio-monthly-returns.json` | `GET /portfolios/{portfolioId}/monthly-returns?months=` |
 | `redesign-portfolio-holdings-analysis.json` | `GET /portfolios/{portfolioId}/holdings/analysis?sort=` (`cashWeight` is always `null`) |
 | `redesign-portfolio-composition-history.json` | `GET /portfolios/{portfolioId}/composition-history?months=&top=` (a `null` value means no valuation at that date) |
+| `redesign-stop-levels.json` | `GET /portfolios/{portfolioId}/stop-levels`, `GET /stop-levels/upcoming?pinned=&limit=` (redesign S2; one item per stored level, nearest first; an unpriced holding has `price` and `distance` `null` with status `NA`; `currency` is `null` when the portfolios of `upcoming` use different base currencies) |
+| `redesign-stop-level.json` | `PUT /portfolios/{portfolioId}/positions/{symbol}/stop-levels` (the stop-loss item, else the take-profit item) |
+| `redesign-risk-alerts.json` | `GET /portfolios/{portfolioId}/risk-alerts?severity=` (`riskScore` and `riskLevel` are `null` until UI2-Q6 is answered; `symbol`, `observed` and `limit` are `null` for rules without such a value; `skipped` lists rules that could not be evaluated, never as a pass) |
+| `redesign-target-weights.json` | `GET`/`PUT /portfolios/{portfolioId}/target-weights` (`isDefault` is true while the default policy supplies the targets) |
+| `redesign-rebalance-suggestions.json` | `GET /portfolios/{portfolioId}/rebalance-suggestions?thresholdPp=` (the `CASH` row has `null` `current`, `gapPp`, `direction` and `notionalToClose`; `notionalToClose` is `null` for direction `NONE`) |

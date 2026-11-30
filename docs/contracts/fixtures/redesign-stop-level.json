@@ -1,0 +1,10 @@
+{
+  "portfolioId": 1,
+  "portfolioName": "Main",
+  "symbol": "HS1",
+  "type": "STOP_LOSS",
+  "price": 100,
+  "level": 97.5,
+  "distance": 0.025,
+  "status": "AT_RISK"
+}
