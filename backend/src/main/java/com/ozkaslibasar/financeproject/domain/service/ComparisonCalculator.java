@@ -16,6 +16,7 @@ import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.Instant;
 import java.time.LocalDate;
+import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
@@ -36,12 +37,15 @@ import java.util.TreeMap;
  *
  * <p>Windows hold the daily returns dated after their start up to and including the anchor. Statistics are
  * computed in {@code double} and rounded once to the wire scale (6 for fractions, 4 for Sharpe and correlation).
+ * Volatility annualises with 252 trading days, the Sharpe return with the 365 calendar days of the year over the
+ * calendar days from the window start to the anchor.
  */
 public class ComparisonCalculator {
 
     private static final int MIN_SAMPLE = 20;
     private static final double TRADING_DAYS = 252.0;
     private static final double SQRT_TRADING_DAYS = Math.sqrt(TRADING_DAYS);
+    private static final double CALENDAR_DAYS_PER_YEAR = 365.0;
     private static final int FRACTION_SCALE = 6;
     private static final int RATIO_SCALE = 4;
 
@@ -341,8 +345,11 @@ public class ComparisonCalculator {
             positiveDayRatio = (double) Arrays.stream(returns).filter(r -> r > 0).count() / returns.length;
         }
         Double sharpe = null;
-        if (periodReturn != null && volatility != null && volatility > 0 && annualRiskFree != null) {
-            double annualised = Math.pow(1.0 + periodReturn, TRADING_DAYS / window.size()) - 1.0;
+        // Calendar time, not the number of entries: days on which nothing was held have no entry.
+        long calendarDays = ChronoUnit.DAYS.between(start, anchor);
+        if (periodReturn != null && volatility != null && volatility > 0 && annualRiskFree != null
+                && calendarDays > 0) {
+            double annualised = Math.pow(1.0 + periodReturn, CALENDAR_DAYS_PER_YEAR / calendarDays) - 1.0;
             sharpe = (annualised - annualRiskFree) / volatility;
         }
 

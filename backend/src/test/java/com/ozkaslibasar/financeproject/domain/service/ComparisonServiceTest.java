@@ -665,9 +665,9 @@ class ComparisonServiceTest {
      * are 16 falls of 100 / 110 - 1 = -1/11 and 15 rises of 0.1. The period return is 100 / 110 - 1 = -0.090909 and
      * so is the maximum drawdown, best day 0.1, worst day -1/11, positive days 15 / 31 = 0.483871. The sample
      * variance is (15 x 0.01 + 16 / 121 - 31 x (0.0454545 / 31)^2) / 30 = 0.009405, so the volatility is
-     * sqrt(0.009405) x sqrt(252) = 1.539540. With rf 0.40 the annualised return is (10 / 11)^(252 / 31) - 1 = -0.539195
-     * and Sharpe is (-0.539195 - 0.40) / 1.539540 = -0.6100. P1 and P2 hold the same symbol, so their daily returns are
-     * identical and the correlation is 1.
+     * sqrt(0.009405) x sqrt(252) = 1.539540. With rf 0.40 the annualised return over the 31 calendar days from 10-27
+     * to 11-27 is (10 / 11)^(365 / 31) - 1 = -0.674437 and Sharpe is (-0.674437 - 0.40) / 1.539540 = -0.6979. P1 and
+     * P2 hold the same symbol, so their daily returns are identical and the correlation is 1.
      */
     @Test
     void metricsOfTwoPortfoliosWithAConfiguredRiskFreeRate() {
@@ -693,7 +693,7 @@ class ComparisonServiceTest {
         for (var metrics : List.of(result.a(), result.b())) {
             assertCell(metrics.periodReturn(), "-0.090909");
             assertCell(metrics.volatility(), "1.539540");
-            assertCell(metrics.sharpe(), "-0.6100");
+            assertCell(metrics.sharpe(), "-0.6979");
             assertCell(metrics.maxDrawdown(), "-0.090909");
             assertCell(metrics.beta(), null);
             assertCell(metrics.bestDay(), "0.100000");

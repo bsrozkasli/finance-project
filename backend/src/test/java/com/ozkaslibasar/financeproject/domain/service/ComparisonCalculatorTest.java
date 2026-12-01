@@ -157,14 +157,17 @@ class ComparisonCalculatorTest {
         assertThat(m.label()).isEqualTo("P1");
         assertThat(m.periodReturn()).isEqualTo(bd("-0.001000"));
         assertThat(m.volatility()).isEqualTo(bd("0.162869"));
-        assertThat(m.sharpe()).isEqualTo(bd("-0.0769"));
+        // The window (2026-02-28, 2026-03-31] spans D = 31 calendar days. Wealth is (1.01 x 0.99)^10 = 0.9999^10 =
+        // 0.99900045, so the annualised return is 0.99900045^(365 / 31) - 1 = -0.011706 and, with a zero risk-free
+        // rate, Sharpe = -0.011706 / 0.162869 = -0.0719.
+        assertThat(m.sharpe()).isEqualTo(bd("-0.0719"));
         assertThat(m.maxDrawdown()).isEqualTo(bd("-0.010891"));
         assertThat(m.beta()).isNull();
         assertThat(m.bestDay()).isEqualTo(bd("0.010000"));
         assertThat(m.worstDay()).isEqualTo(bd("-0.010000"));
         assertThat(m.positiveDayRatio()).isEqualTo(bd("0.500000"));
         assertThat(result.b()).isEqualTo(new EntityMetrics("PORTFOLIO:2", "P2", bd("-0.001000"), bd("0.162869"),
-                bd("-0.0769"), bd("-0.010891"), null, bd("0.010000"), bd("-0.010000"), bd("0.500000")));
+                bd("-0.0719"), bd("-0.010891"), null, bd("0.010000"), bd("-0.010000"), bd("0.500000")));
         assertThat(result.currency()).isEqualTo("TRY");
         assertThat(result.riskFreeRate()).isEqualTo(bd("0"));
         assertThat(result.riskFreeSource()).isEqualTo("TCMB policy rate");
@@ -185,7 +188,9 @@ class ComparisonCalculatorTest {
         EntityMetrics m = result.a();
         assertThat(m.periodReturn()).isEqualTo(bd("0.102437"));
         assertThat(m.volatility()).isEqualTo(bd("0.244304"));
-        assertThat(m.sharpe()).isEqualTo(bd("9.6891"));
+        // D = 31 days (2026-02-28 to 2026-03-31): annualised = 1.102437^(365 / 31) - 1 = 2.152682, so
+        // Sharpe = (2.152682 - 0.05) / 0.244304 = 8.6068.
+        assertThat(m.sharpe()).isEqualTo(bd("8.6068"));
         assertThat(m.maxDrawdown()).isEqualTo(bd("-0.010000"));
         assertThat(m.bestDay()).isEqualTo(bd("0.020000"));
         assertThat(m.worstDay()).isEqualTo(bd("-0.010000"));
@@ -233,6 +238,38 @@ class ComparisonCalculatorTest {
         assertThat(m.worstDay()).isEqualTo(bd("0.001000"));
         assertThat(m.positiveDayRatio()).isEqualTo(bd("1.000000"));
         assertThat(result.status()).isEqualTo(AnalyticsStatus.PARTIAL);
+    }
+
+    @Test
+    void metrics_sharpe_isAnnualisedOverCalendarTime_whenThePortfolioWasSoldOutAndBoughtBackInsideTheWindow() {
+        // Held on 2026-03-01 .. 03-10, sold out, bought back for 03-21 .. 03-31: the 10 flat days have no entry, so
+        // the 1M window (2026-02-28, 2026-03-31] holds n = 21 returns although it spans D = 31 calendar days. The
+        // returns alternate +2 % / -1 % in date order, starting with +2 %: 11 rises and 10 falls.
+        TreeMap<LocalDate, BigDecimal> map = new TreeMap<>();
+        int index = 0;
+        for (LocalDate day = LocalDate.parse("2026-03-01"); !day.isAfter(LocalDate.parse("2026-03-10"));
+             day = day.plusDays(1)) {
+            map.put(day, bd(index++ % 2 == 0 ? "0.02" : "-0.01"));
+        }
+        for (LocalDate day = LocalDate.parse("2026-03-21"); !day.isAfter(ANCHOR); day = day.plusDays(1)) {
+            map.put(day, bd(index++ % 2 == 0 ? "0.02" : "-0.01"));
+        }
+        assertThat(map).hasSize(21);
+        DailyReturnSeries soldOutAndBack = new DailyReturnSeries(true, LONG_AGO, map, AS_OF, List.of());
+        EntitySeries a = portfolio(1, "TRY", soldOutAndBack);
+        Map<String, RiskFreeRate> riskFree = Map.of("TRY", new RiskFreeRate(bd("0.05"), "test"));
+
+        ComparisonMetricsResult result = metrics(a, a, ComparisonPeriod.M1, riskFree);
+
+        EntityMetrics m = result.a();
+        // Wealth = 1.02^11 x 0.99^10 = 1.124485. Sample variance = (11 x 0.0004 + 10 x 0.0001 - 21 x (0.12 / 21)^2)
+        // / 20 = 0.000235714, so the volatility is sqrt(0.000235714) x sqrt(252) = 0.243721. Annualised over the
+        // 31 calendar days: 1.124485^(365 / 31) - 1 = 2.980525, so
+        // Sharpe = (2.980525 - 0.05) / 0.243721 = 12.0241. Over the 21 invested days (252 / 21 = 12) it would be
+        // 1.124485^12 - 1 = 3.087389 and Sharpe = 12.4626, which overstates a book that was in cash for 10 days.
+        assertThat(m.periodReturn()).isEqualTo(bd("0.124485"));
+        assertThat(m.volatility()).isEqualTo(bd("0.243721"));
+        assertThat(m.sharpe()).isEqualTo(bd("12.0241"));
     }
 
     // ---------------------------------------------------------------- metrics: coverage, gaps, risk-free
@@ -443,8 +480,9 @@ class ComparisonCalculatorTest {
 
         ComparisonMetricsResult result = metrics(a, b, ComparisonPeriod.M1, RF_TRY_ZERO);
 
-        // B: return 0.102437, volatility 0.244304, sharpe 9.8938, drawdown -0.010000, best 0.02, worst -0.01.
-        assertThat(result.b().sharpe()).isEqualTo(bd("9.8938"));
+        // B: return 0.102437, volatility 0.244304, drawdown -0.010000, best 0.02, worst -0.01, and with a zero rate
+        // Sharpe = (1.102437^(365 / 31) - 1) / 0.244304 = 2.152682 / 0.244304 = 8.8115 (D = 31 days).
+        assertThat(result.b().sharpe()).isEqualTo(bd("8.8115"));
         assertThat(result.better().keySet()).containsExactly("periodReturn", "volatility", "sharpe",
                 "maxDrawdown", "beta", "bestDay", "worstDay", "positiveDayRatio");
         assertThat(result.better()).containsEntry("periodReturn", Side.B)
