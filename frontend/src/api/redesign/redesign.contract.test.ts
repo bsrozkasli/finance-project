@@ -284,6 +284,7 @@ describe('S1 and S2 backend fixtures', () => {
 
 // S3 comparison fixtures (docs/contracts/fixtures) pinned to the same zod schemas. The five JSON files are
 // the backend contract tests' source of truth, so a shape the backend changes without the schema fails here.
+// Strict on the top level only, as above: nested objects (items, rows, points, a, b) are non-strict.
 describe('S3 backend fixtures', () => {
   it('benchmarks fixture parses strictly', () => {
     const benchmarks = schemas.BenchmarkListSchema.strict().parse(loadContractFixture('redesign-benchmarks.json'));
@@ -298,11 +299,21 @@ describe('S3 backend fixtures', () => {
     }
   });
 
-  it('comparison-metrics fixture parses strictly and names a better side per metric', () => {
+  it('comparison-metrics fixture parses strictly and keeps all eight better keys in wire order', () => {
     const metrics = schemas.ComparisonMetricsSchema.strict().parse(loadContractFixture('redesign-comparison-metrics.json'));
     expect(metrics.a.ref).toBe('PORTFOLIO:1');
     expect(metrics.b.ref).toBe('PORTFOLIO:2');
     expect(metrics.riskFreeRate).toBe(0.35);
+    expect(Object.keys(metrics.better ?? {})).toEqual([
+      'periodReturn',
+      'volatility',
+      'sharpe',
+      'maxDrawdown',
+      'beta',
+      'bestDay',
+      'worstDay',
+      'positiveDayRatio',
+    ]);
     expect(metrics.better?.beta).toBe('NONE');
   });
 
@@ -311,6 +322,8 @@ describe('S3 backend fixtures', () => {
     expect(correlation.matrix).toHaveLength(correlation.labels.length);
     correlation.matrix.forEach((row, index) => {
       expect(row).toHaveLength(correlation.labels.length);
+      // Pins this fixture, not the contract: the live answer has a null diagonal for a zero-variance series or
+      // one with fewer than 20 daily returns, which this fixture does not contain.
       expect(row[index]).toBe(1);
     });
   });
