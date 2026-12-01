@@ -308,7 +308,7 @@ Each slice is independently testable with provider stubs and mergeable alone
 | S0 | none | Design tokens, shell (nav, market toggle), retitled screens, `/compare` route, per-panel unavailable states (X-3) |
 | S1 | Implemented (2026-10-30; risk score and market filter stay unavailable): see `docs/spec/current-system/contracts.md` and `docs/product/decisions/2026-10-30-redesign-s1-portfolio-analytics.md` | Panel + Portföylerim sections that read them |
 | S2 | Implemented (2026-11-30; riskScore/riskLevel (UI2-Q6), beta (UI2-Q8) and cash rules stay unavailable): see `docs/spec/current-system/contracts.md` and `docs/product/decisions/2026-11-30-redesign-s2-risk-stops.md` | Stops, alerts, rebalance panels |
-| S3 | Comparison metrics, correlation, risk-return, returns heatmap, benchmarks | Karşılaştırma + Panel heatmap |
+| S3 | Implemented (2026-11-30; benchmarks, beta and Sharpe without a configured rate stay unavailable): see `docs/spec/current-system/contracts.md` and `docs/product/decisions/2026-11-30-redesign-s3-comparison.md` | Karşılaştırma + Panel heatmap |
 | S4 | Earnings analytics (summary, monthly, sources, yearly, contributors, by-portfolio) | Kazanç Analizi |
 | S5 | Transactions parse/bulk/import/undo/recent, journal decisions | İşlem Ekle |
 | S6 | Calendar and news additions, watchlist performance | Panel calendar, Haberler, İzleme Listeleri |

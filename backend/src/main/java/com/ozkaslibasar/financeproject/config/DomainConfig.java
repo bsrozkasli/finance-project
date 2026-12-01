@@ -29,6 +29,8 @@ import com.ozkaslibasar.financeproject.domain.port.outbound.TechnicalAnalysisPor
 import com.ozkaslibasar.financeproject.domain.port.outbound.WatchlistPort;
 import com.ozkaslibasar.financeproject.domain.service.AgentAnalysisUseCase;
 import com.ozkaslibasar.financeproject.domain.service.AssetResolutionService;
+import com.ozkaslibasar.financeproject.domain.service.ComparisonCalculator;
+import com.ozkaslibasar.financeproject.domain.service.ComparisonService;
 import com.ozkaslibasar.financeproject.domain.service.AssetResearchDetailUseCase;
 import com.ozkaslibasar.financeproject.domain.service.FinancialHistoryService;
 import com.ozkaslibasar.financeproject.domain.service.JournalTradeService;
@@ -46,6 +48,7 @@ import com.ozkaslibasar.financeproject.domain.service.PriceRefreshService;
 import com.ozkaslibasar.financeproject.domain.service.ResearchEvidenceService;
 import com.ozkaslibasar.financeproject.domain.service.WatchlistResearchSnapshotUseCase;
 import com.ozkaslibasar.financeproject.domain.usecase.SmartReportUseCase;
+import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
@@ -60,6 +63,7 @@ import java.time.Clock;
  * and the local FastAPI data-service fallback.</p>
  */
 @Configuration
+@EnableConfigurationProperties(ComparisonProperties.class)
 public class DomainConfig {
 
     /**
@@ -189,6 +193,23 @@ public class DomainConfig {
                                                      Clock clock) {
         return new PortfolioRiskService(portfolioPort, portfolioPinPort, stopLevelPort, targetWeightPort,
                 marketCalendarPort, snapshotReader, riskCalculator, clock);
+    }
+
+    @Bean
+    public ComparisonCalculator comparisonCalculator() {
+        return new ComparisonCalculator();
+    }
+
+    @Bean
+    public ComparisonService comparisonService(PortfolioPort portfolioPort,
+                                               PortfolioTransactionPort transactionPort,
+                                               PortfolioSnapshotReader snapshotReader,
+                                               PortfolioAnalyticsCalculator analyticsCalculator,
+                                               ComparisonCalculator comparisonCalculator,
+                                               ComparisonProperties comparisonProperties,
+                                               Clock clock) {
+        return new ComparisonService(portfolioPort, transactionPort, snapshotReader, analyticsCalculator,
+                comparisonCalculator, comparisonProperties.riskFreeRates(), clock);
     }
 
     @Bean

@@ -281,3 +281,55 @@ describe('S1 and S2 backend fixtures', () => {
     expect(cash).toMatchObject({ current: null, gapPp: null, direction: null, notionalToClose: null });
   });
 });
+
+// S3 comparison fixtures (docs/contracts/fixtures) pinned to the same zod schemas. The five JSON files are
+// the backend contract tests' source of truth, so a shape the backend changes without the schema fails here.
+// Strict on the top level only, as above: nested objects (items, rows, points, a, b) are non-strict.
+describe('S3 backend fixtures', () => {
+  it('benchmarks fixture parses strictly', () => {
+    const benchmarks = schemas.BenchmarkListSchema.strict().parse(loadContractFixture('redesign-benchmarks.json'));
+    expect(benchmarks.items.map((item) => item.code)).toEqual(['BIST100']);
+  });
+
+  it('returns-heatmap fixture parses strictly and keeps one value per window', () => {
+    const heatmap = schemas.ReturnsHeatmapSchema.strict().parse(loadContractFixture('redesign-returns-heatmap.json'));
+    expect(heatmap.rows.map((row) => row.ref)).toEqual(['PORTFOLIO:1', 'ALL']);
+    for (const row of heatmap.rows) {
+      expect(row.values).toHaveLength(heatmap.windows.length);
+    }
+  });
+
+  it('comparison-metrics fixture parses strictly and keeps all eight better keys in wire order', () => {
+    const metrics = schemas.ComparisonMetricsSchema.strict().parse(loadContractFixture('redesign-comparison-metrics.json'));
+    expect(metrics.a.ref).toBe('PORTFOLIO:1');
+    expect(metrics.b.ref).toBe('PORTFOLIO:2');
+    expect(metrics.riskFreeRate).toBe(0.35);
+    expect(Object.keys(metrics.better ?? {})).toEqual([
+      'periodReturn',
+      'volatility',
+      'sharpe',
+      'maxDrawdown',
+      'beta',
+      'bestDay',
+      'worstDay',
+      'positiveDayRatio',
+    ]);
+    expect(metrics.better?.beta).toBe('NONE');
+  });
+
+  it('correlation-matrix fixture parses strictly and stays square with a unit diagonal', () => {
+    const correlation = schemas.CorrelationMatrixSchema.strict().parse(loadContractFixture('redesign-correlation-matrix.json'));
+    expect(correlation.matrix).toHaveLength(correlation.labels.length);
+    correlation.matrix.forEach((row, index) => {
+      expect(row).toHaveLength(correlation.labels.length);
+      // Pins this fixture, not the contract: the live answer has a null diagonal for a zero-variance series or
+      // one with fewer than 20 daily returns, which this fixture does not contain.
+      expect(row[index]).toBe(1);
+    });
+  });
+
+  it('risk-return fixture parses strictly', () => {
+    const riskReturn = schemas.RiskReturnSchema.strict().parse(loadContractFixture('redesign-risk-return.json'));
+    expect(riskReturn.points.map((point) => point.ref)).toEqual(['PORTFOLIO:1', 'ALL']);
+  });
+});

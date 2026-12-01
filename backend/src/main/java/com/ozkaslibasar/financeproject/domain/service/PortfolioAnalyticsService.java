@@ -290,19 +290,36 @@ public class PortfolioAnalyticsService {
     }
 
     private Map<String, PriceSeries> transactionSeries(List<PortfolioTransaction> transactions, String range) {
-        PortfolioSnapshotReader.Loader loader = reader.newLoader();
+        return transactionSeries(reader.newLoader(), transactions, range);
+    }
+
+    /**
+     * The price series of every symbol the transactions trade in, loaded through {@code loader} (so one provider
+     * fetch per symbol and range). A symbol takes the currency of its first trade-like transaction.
+     */
+    static Map<String, PriceSeries> transactionSeries(PortfolioSnapshotReader.Loader loader,
+                                                      List<PortfolioTransaction> transactions, String range) {
         Map<String, String> currencyBySymbol = new HashMap<>();
         for (PortfolioTransaction t : transactions) {
-            boolean tradeLike = t.action() == PortfolioTransactionAction.BUY
-                    || t.action() == PortfolioTransactionAction.SELL
-                    || t.action() == PortfolioTransactionAction.DIVIDEND;
-            if (tradeLike && t.symbol() != null && !t.symbol().isBlank()) {
+            if (isTradeLike(t)) {
                 currencyBySymbol.putIfAbsent(t.symbol(), t.currency());
             }
         }
         Map<String, PriceSeries> series = new HashMap<>();
         currencyBySymbol.forEach((symbol, currency) -> series.put(symbol, loader.series(symbol, currency, range)));
         return series;
+    }
+
+    /**
+     * A BUY, SELL or DIVIDEND with a symbol: the transactions whose currency labels the price series of their symbol.
+     * Shared with {@link ComparisonService}, whose {@code ALL} check must look at exactly the transactions that
+     * {@link #transactionSeries} reads.
+     */
+    static boolean isTradeLike(PortfolioTransaction t) {
+        boolean tradeLike = t.action() == PortfolioTransactionAction.BUY
+                || t.action() == PortfolioTransactionAction.SELL
+                || t.action() == PortfolioTransactionAction.DIVIDEND;
+        return tradeLike && t.symbol() != null && !t.symbol().isBlank();
     }
 
     /** The smallest supported range spanning {@code months} months; 5y when longer. */

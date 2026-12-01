@@ -1,0 +1,11 @@
+{
+  "status": "AVAILABLE",
+  "asOf": "2026-11-27T21:00:00Z",
+  "currency": "TRY",
+  "notes": ["test note"],
+  "windows": ["1D", "1W", "1M", "3M", "1Y"],
+  "rows": [
+    {"ref": "PORTFOLIO:1", "label": "Main", "values": [0.0042, -0.0125, 0.0381, 0.0917, 0.2134]},
+    {"ref": "ALL", "label": "Toplam portföy", "values": [0.0031, -0.0087, 0.0296, 0.0754, 0.1862]}
+  ]
+}

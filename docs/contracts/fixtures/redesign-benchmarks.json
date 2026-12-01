@@ -1,0 +1,7 @@
+{
+  "status": "AVAILABLE",
+  "asOf": "2026-11-27T21:00:00Z",
+  "items": [
+    {"code": "BIST100", "name": "BIST 100", "kind": "INDEX", "currency": "TRY", "source": "stub"}
+  ]
+}

@@ -8,6 +8,7 @@ import com.ozkaslibasar.financeproject.domain.model.analytics.AllocationSlice;
 import com.ozkaslibasar.financeproject.domain.model.analytics.AnalyticsStatus;
 import com.ozkaslibasar.financeproject.domain.model.analytics.AssetInfo;
 import com.ozkaslibasar.financeproject.domain.model.analytics.CompositionResult;
+import com.ozkaslibasar.financeproject.domain.model.analytics.DailyReturnSeries;
 import com.ozkaslibasar.financeproject.domain.model.analytics.GainItem;
 import com.ozkaslibasar.financeproject.domain.model.analytics.GainsResult;
 import com.ozkaslibasar.financeproject.domain.model.analytics.HoldingAnalysis;
@@ -56,6 +57,16 @@ public class PortfolioAnalyticsCalculator {
     public MonthlyReturnsResult monthlyReturns(String baseCurrency, List<PortfolioTransaction> transactions,
                                                Map<String, PriceSeries> series, int months, Instant now) {
         return returnSeries.monthlyReturns(baseCurrency, transactions, series, months, now);
+    }
+
+    /**
+     * Daily time-weighted returns on the valuation dates after {@code from}, computed as {@code monthlyReturns} does.
+     * The series {@code asOf} is the newest observation of a base-currency priced symbol, or null; unlike the monthly
+     * result it never falls back to {@code now}, which is therefore not used.
+     */
+    public DailyReturnSeries dailyReturns(String baseCurrency, List<PortfolioTransaction> transactions,
+                                          Map<String, PriceSeries> series, LocalDate from, Instant now) {
+        return returnSeries.dailyReturns(baseCurrency, transactions, series, from, now);
     }
 
     /** Weekly-sampled position values: top-N symbols plus an OTHERS bucket. */

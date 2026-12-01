@@ -60,6 +60,11 @@ finnhub:
 agent-analysis:
   cache-ttl-minutes: 15
 
+# Portfolio comparison: annual risk-free rate per currency as a decimal (0.40 = 40 %), used for Sharpe.
+# Nothing is configured by default, so Sharpe stays null. A rate outside [-1, 1] or a blank source fails startup.
+# comparison.risk-free.TRY.rate: 0.40
+# comparison.risk-free.TRY.source: "<source name>"
+
 feign:
   client:
     config:

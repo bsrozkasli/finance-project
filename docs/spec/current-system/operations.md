@@ -56,6 +56,8 @@ never committed or exposed to the frontend.
 | `FLYWAY_BASELINE_ON_MIGRATE` | `true` | One-time compatibility baseline (version 4) for databases previously managed by Hibernate; set to `false` once every existing environment has a Flyway history table |
 | `FLYWAY_OUT_OF_ORDER` | `true` | Lets the idempotent pre-V3 journal schema repair (`V2_2`) apply on databases that already reached later versions |
 | `MONGO_URI` | `mongodb://localhost:27017/financedb` | Read only by the backend (`spring.data.mongodb.uri`); the data-service does not read it; no durable product repository use was verified |
+| `comparison.risk-free.<CCY>.rate` | Unset (no default) | Annual risk-free rate of one currency as a decimal (`0.40` = 40 %), read by `ComparisonProperties` from any Spring property source (`application.yml` carries a commented example). It is the Sharpe input of `GET /comparison/metrics` for portfolios whose base currency is `<CCY>`. Currency keys are upper-cased. Unset leaves `sharpe`, `riskFreeRate` and `riskFreeSource` `null` with a note; it does not lower the response status |
+| `comparison.risk-free.<CCY>.source` | Required when a rate is set | Name of where the rate comes from, returned as `riskFreeSource` and trimmed. Startup fails with an `IllegalStateException` for a rate outside `[-1, 1]`, a currency without a rate, a blank source, a blank currency key, or two keys that differ only in case |
 
 `JWT_SECRET` appears only as a CI/example secret note; production authentication
 is not implemented and must not be described as a current runtime capability.
@@ -129,6 +131,15 @@ tests for success, empty response, provider failure, and fallback ordering.
   data-service reports a missing FMP key or an FMP failure (previous calendar bullet), is
   `EMPTY`. `MarketCalendarPort.fetchEarnings` and `GET /calendar/earnings` are unchanged
   and still return an empty list on failure.
+- Portfolio comparison (`GET /comparison/metrics`, `/comparison/correlation-matrix`,
+  `/comparison/risk-return` and `GET /returns/heatmap`) reads daily closes through
+  `PriceRefreshService.getFreshHistory`, one fetch per symbol per request, and calls no
+  other provider; `GET /benchmarks` calls no provider. A symbol whose fetch throws or returns nothing is unpriced:
+  its days are undefined, the chained values are `null`, and the notes name the symbol;
+  nothing is estimated. Benchmarks and `beta` stay unavailable (no benchmark series has an
+  approved source, UI2-Q8), and `sharpe` is `null` until a risk-free rate is configured
+  for the currency (`comparison.risk-free.<CCY>.*`, no default). These permanent gaps are
+  explained by notes and do not lower a response status.
 - Financial history (`GET /api/v1/research/financial-history/{symbol}`) degrades per cell: missing
   values are `null` and the status is `PARTIAL`. When no statement has data the response is a 200
   with `status` `EMPTY` and empty lists; only when all three statement reads fail does it
