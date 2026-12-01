@@ -290,7 +290,15 @@ public class PortfolioAnalyticsService {
     }
 
     private Map<String, PriceSeries> transactionSeries(List<PortfolioTransaction> transactions, String range) {
-        PortfolioSnapshotReader.Loader loader = reader.newLoader();
+        return transactionSeries(reader.newLoader(), transactions, range);
+    }
+
+    /**
+     * The price series of every symbol the transactions trade in, loaded through {@code loader} (so one provider
+     * fetch per symbol and range). A symbol takes the currency of its first trade-like transaction.
+     */
+    static Map<String, PriceSeries> transactionSeries(PortfolioSnapshotReader.Loader loader,
+                                                      List<PortfolioTransaction> transactions, String range) {
         Map<String, String> currencyBySymbol = new HashMap<>();
         for (PortfolioTransaction t : transactions) {
             boolean tradeLike = t.action() == PortfolioTransactionAction.BUY
