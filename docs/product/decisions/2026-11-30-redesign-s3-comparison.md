@@ -18,7 +18,7 @@
 2. **Beta is always `null`.** It is defined against BIST 100, which has no approved series (same reason). A permanent gap like this one does not lower the status (as in S2 decision 9).
 3. **"Toplam portföy" (`ALL`) is one combined ledger.**
    - The transactions of every portfolio are concatenated and valued as one book, and the time-weighted return is computed on that.
-   - When the portfolios use different base currencies, `ALL` is `UNAVAILABLE` with the existing S1 note `portfolios use different base currencies; no FX conversion` (X-5).
+   - When the portfolios use different base currencies, `ALL` is `UNAVAILABLE` with the existing S1 note `portfolios use different base currencies; no FX conversion` (X-5). It is also `UNAVAILABLE` when one symbol is recorded in several currencies (ruling 28).
    - Why: the ledger accumulates by symbol only, and each portfolio's prefix quantities are non-negative, so the combined book can never oversell. Combined TWR is the return of the user's whole book.
 4. **One anchor date per request.**
    - Every window ends on the newest close date across all symbols held by all portfolio entities in the request.
@@ -29,8 +29,8 @@
    - A new `dailyReturns` method sits beside `monthlyReturns`. It uses the same valuation dates (close dates plus trade dates), the same flow timing (inflows at the start of the day, outflows at the end) and the same "undefined on a non-positive base" rule.
    - `monthlyReturns` is not touched. The S1 tests stay unchanged.
    - Cost if wrong: a trade on a non-trading day adds one extra daily observation. It changes volatility only marginally.
-6. **Coverage rule.** A window value needs the entity to have held something on or before the window start. Otherwise the value is `null` with the note `<ref>: history shorter than <window>`.
-   - Why: a TWR that starts mid-window is a since-inception return labelled as a window return. The heatmap contract already says "a window without enough history is null".
+6. **Coverage rule.** Only the chained values (`periodReturn`, `maxDrawdown`, `sharpe` and the heatmap cell) need the entity to have held something on or before the window start. Otherwise they are `null` with the note `<ref>: history shorter than <window>`. The distribution metrics (`volatility`, `bestDay`, `worstDay`, `positiveDayRatio`) need no coverage: they use the defined days inside the window (decision 8).
+   - Why: a TWR that starts mid-window is a since-inception return labelled as a window return. The heatmap contract already says "a window without enough history is null". A day-level statistic of the days that exist is not mislabelled.
 7. **Undefined days null the chained values.**
    - Some daily returns in a window can be undefined, for example an unpriced holding or a non-positive base. When that happens, `periodReturn`, `maxDrawdown` and `sharpe` (and the heatmap cell) are `null`.
    - The distribution metrics still use the defined days.
@@ -39,7 +39,7 @@
    - Why: about one trading month. Fewer points give unstable dispersion and correlation.
 9. **Formulas.**
    - Volatility is the sample standard deviation (n − 1) of the daily returns, times √252.
-   - Annualised return is `(1 + periodReturn)^(252 / n) − 1`, where n is the number of daily returns in the window.
+   - Annualised return is `(1 + periodReturn)^(365 / D) − 1`, where D is the number of calendar days from the window start to the anchor (amended by ruling 29; it was `252 / n`, n being the number of daily returns in the window).
    - Sharpe is `(annualised return − riskFreeRate) / volatility`.
    - Max drawdown is the most negative `W_t / peak_t − 1` on the wealth path `W_0 = 1`, `W_t = W_{t−1} × (1 + r_t)`. It is reported as a value ≤ 0.
    - Correlation is Pearson on the days where both series have a return. It is `null` when either series has zero variance.
@@ -62,7 +62,7 @@
     - Each entity is `EMPTY` (never held anything), `AVAILABLE` (every metric that is not a permanent gap is non-null), `UNAVAILABLE` (none is) or `PARTIAL`.
     - A response is `EMPTY` when every entity is empty, and `AVAILABLE` when every entity is available. It is `UNAVAILABLE` when no entity is available or partial, and `PARTIAL` otherwise.
     - The heatmap, correlation and risk-return statuses use the same rule over their cells.
-16. **`currency`** is the common base currency of the portfolio entities. It is `null` when they differ (with a note that each return is in its own currency) or when there is no portfolio entity. `asOf` is the newest observation time among the series used, else the clock.
+16. **`currency`** is the common base currency of the portfolio entities. It is `null` when they differ (with a note that each return is in its own currency) or when there is no portfolio entity. `asOf` is the newest observation time among the series used (an entity with no priced observation has none, ruling 30), else the clock.
 17. **History range.** Prices load through the S1 loader with `rangeCovering(months + 1)`, so a 1Y window reads two years. There is one fetch per symbol per request.
 
 ### Implementation rulings (2026-12-01)
@@ -92,11 +92,28 @@ These are choices made during implementation where the plan was silent or wrong.
     - No consumer relied on the `500`. The handler is global, so every route with a required query parameter gets it.
 26. **`ComparisonProperties` rejects more than the plan listed.** Besides a rate outside `[-1, 1]` and a blank source, startup also fails for a missing rate and for keys that differ only in case.
 27. **`PortfolioAnalyticsService.transactionSeries` was extracted as a package-private static.** S3 shares the S1 per-symbol currency choice through it. S1 behavior is unchanged: the instance method delegates to it with a new loader.
+28. **`ALL` is not computed when a symbol is recorded in several currencies.**
+    - After the base-currency check, `ALL` reads every `BUY`, `SELL` and `DIVIDEND` with a symbol of every portfolio. If one symbol (compared upper-cased) carries more than one currency (compared upper-cased), `ALL` is `UNAVAILABLE` and no price is loaded for it.
+    - There is one note per such symbol, symbols in alphabetical order: `<SYMBOL>: recorded in several currencies (<CCY1>, <CCY2>[, ...]); no FX conversion`. The currencies are upper-cased, sorted and without duplicates, and the symbol is spelt as its first transaction has it.
+    - S1's per-portfolio rule is unchanged: a portfolio still takes the currency of the first trade-like transaction of a symbol.
+    - Why: a symbol takes the currency of its first trade-like transaction and `ALL` concatenates the portfolios in id order, so the answer depended on the id order, carried no note, and could price one portfolio's shares in another currency. No FX source is approved (X-5), so converting is not an option.
+    - Cost if wrong: a user who records one symbol in two currencies on purpose (for example a dual listing under one ticker) loses `ALL`; the portfolio entities still work. Reversal: once an FX port exists, convert instead of refusing.
+29. **Sharpe is annualised over calendar time (amends decision 9).**
+    - `annualised = (1 + periodReturn)^(365 / D) − 1`, where `D` is the number of calendar days from the window start to the anchor. Sharpe is `(annualised − riskFreeRate) / volatility`, and `null` when `D` is not positive or on the existing null conditions. Volatility is unchanged: sample standard deviation times √252.
+    - Why: a day with nothing held has no entry, so `n` counts only invested days. A book sold out and bought back inside the window was annualised over the shorter time, and its Sharpe was overstated.
+    - Cost if wrong: only the Sharpe value moves, because of one expression in `ComparisonCalculator`. The 365-day year is a convention the requirements do not give.
+30. **`asOf` does not take the request time for an entity without a priced observation.**
+    - `dailyReturns` returns `asOf` `null` when no held symbol has a base-currency priced observation (also when nothing was held). The answer's `asOf` is the newest non-null entity `asOf`, else the request time. `monthlyReturns` and the composition history keep the S1 rule, which falls back to the request time.
+    - Why: an entity whose symbols are all in another currency than its base still has closes, so it is computed, and its series fell back to the request time. The answer, which takes the newest value across entities, then reported the request time as an observation time.
+    - Cost if wrong: only `asOf` moves, to the request time when no entity has a priced observation.
+31. **An entity whose prices end before the anchor is noted, not nulled.**
+    - Each computed portfolio entity whose newest close among its bought symbols is before the anchor gets the note `<ref>: prices end on <yyyy-MM-dd>, before the anchor <yyyy-MM-dd>`. Its values are kept and its status does not change. An entity that is not computed never gets it.
+    - Why: a market holiday leaves a gap that does not change a window return, so nulling would discard correct values. A short window that is `null` with no explanation would look like a defect.
+    - Cost if wrong: one more note on such entities. Removing the note changes nothing else.
 
 ### Known costs and follow-ups
 
-- **Known gap: `ALL` and a symbol recorded in two currencies.** In `ALL`, a symbol recorded with different currencies in different portfolios takes the currency of the lowest portfolio id. The result depends on id order, and no note is emitted. The final branch review will decide whether this is fixed.
-- **Short windows can be `null` without a note.** A portfolio whose series ends before the shared anchor, or that has no entries inside a covered window, gets `null` short-window values with no explaining note.
+- **Short windows can still be `null` without a note.** A portfolio that has no entries inside a covered window gets `null` for it with no explaining note. A portfolio whose prices end before the shared anchor now carries the prices-end note (ruling 31), but a longer window of it still chains only the days it has, up to its own last date.
 - **The zod `Benchmark.currency` and `source` fields are optional but not nullable,** while the DTO always serializes them. This must be settled before a benchmark source is approved.
 
 ## Cost if wrong

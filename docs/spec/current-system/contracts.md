@@ -660,10 +660,14 @@ and `UNAVAILABLE`). `GET /benchmarks` carries `status`, `asOf` and `items` only.
 - `currency` is the common base currency of the entities that have one. It is `null`
   when they differ (note
   `entities use different base currencies; each return is in its own currency`) and when
-  none has one (only benchmarks, a mixed-currency `ALL`, or an `ALL` without portfolios).
+  none has one (only benchmarks, an `ALL` that is not computed, or an `ALL` without
+  portfolios).
   A portfolio that never bought anything keeps its base currency.
-- `asOf` is the newest observation time among the series of the computed entities, else
-  the request time. On `GET /benchmarks` it is the request time.
+- `asOf` is the newest observation time among the computed entities, else the request
+  time. An entity's observation time is the newest last observation of a symbol it bought
+  that is priced in its base currency; an entity with none (for example every symbol of
+  it is recorded in another currency) contributes none. On `GET /benchmarks` it is the
+  request time.
 
 Wire rules:
 
@@ -711,6 +715,7 @@ Entities that are not computed (all their values are `null`):
 |---|---|---|
 | `BENCHMARK:<CODE>` | `UNAVAILABLE` | `BENCHMARK:<CODE>: no benchmark series has an approved source (UI2-Q8)` |
 | `ALL` when the portfolios use different base currencies | `UNAVAILABLE` | `portfolios use different base currencies; no FX conversion` |
+| `ALL` when one symbol is recorded in several currencies (`BUY`, `SELL` or `DIVIDEND`, across all portfolios) | `UNAVAILABLE` | one note per such symbol, symbols in alphabetical order: `<SYMBOL>: recorded in several currencies (<CCY1>, <CCY2>[, ...]); no FX conversion`, currencies upper-cased and sorted |
 | `ALL` without portfolios, or a portfolio or `ALL` that never bought anything | `EMPTY` | none |
 | A portfolio (or `ALL`) none of whose bought symbols has any close | `UNAVAILABLE` | the unpriced notes below, each prefixed `<ref>: ` |
 
@@ -751,10 +756,11 @@ Heatmap:
   sample). Every row has one value per window, in window order; `windows` echoes the
   request.
 
-Status. In the metrics answer each entity counts as `EMPTY` (it never bought anything),
-`UNAVAILABLE` (a benchmark, a mixed-currency `ALL`, a portfolio none of whose bought
-symbols has a close, or no non-null metric), `AVAILABLE` (every metric except `beta` is
-non-null; `sharpe` is excused while no risk-free rate applies) or `PARTIAL`.
+Status. In the metrics answer each entity counts as `EMPTY` (it never bought anything,
+or it is `ALL` without portfolios), `UNAVAILABLE` (a benchmark, an `ALL` that is not
+computed, a portfolio none of whose bought symbols has a close, or no non-null metric),
+`AVAILABLE` (every metric except `beta` is non-null; `sharpe` is excused while no
+risk-free rate applies) or `PARTIAL`.
 For the matrix, the heatmap and risk-return the unit is a cell: every matrix cell
 (diagonal included), every heatmap value, and the `volatility` and the `periodReturn` of
 every point. A cell is `EMPTY` if an involved entity is `EMPTY`, else `AVAILABLE` when it
@@ -777,6 +783,10 @@ keep the order of first appearance):
   `<ref>: <SYMBOL>: currency <CCY> differs from base <BASE>; no FX conversion` and
   `<ref>: <SYMBOL>: no close on or before <yyyy-MM-dd>`. A computed entity lists them for
   the dates after the earliest window start of the request.
+- `<ref>: prices end on <yyyy-MM-dd>, before the anchor <yyyy-MM-dd>` (every route): the
+  newest close among the symbols the computed entity ever bought is before the anchor of
+  the request. The entity keeps its values and its status; an entity that is not computed
+  never has this note.
 - `<ref>: history shorter than <window>` (`<window>` is the `period` on metrics and
   risk-return and the window code on the heatmap): the entity's first purchase is after
   the window start.

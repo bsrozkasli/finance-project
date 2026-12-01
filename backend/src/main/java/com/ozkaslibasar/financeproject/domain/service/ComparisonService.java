@@ -252,8 +252,8 @@ public class ComparisonService {
             byRef.put(entity.ref(),
                     new EntitySeries(entity.ref(), entity.label(), entity.currency(), returns, null, notes));
         }
-        // The calculator trusts the anchor. Without any close every computed entity is already fixed above and the
-        // calculator never reads the anchor, so the date of the request stands in.
+        // The calculator trusts the anchor. Without any close every computed entity is already fixed above, so no
+        // value depends on the anchor and the date of the request stands in.
         LocalDate calculationAnchor = anchor != null ? anchor : LocalDate.ofInstant(now, ZoneOffset.UTC);
         return new Prepared(byRef, calculationAnchor, now);
     }

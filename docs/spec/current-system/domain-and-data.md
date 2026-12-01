@@ -468,8 +468,15 @@ requirements left open are in `docs/product/decisions/2026-11-30-redesign-s3-com
   combined book: their active transactions are concatenated in portfolio id order and the
   time-weighted return is computed on that one ledger in the common base currency. With
   different base currencies `ALL` is not computed (`UNAVAILABLE`, S1 note
-  `portfolios use different base currencies; no FX conversion`, X-5); with no portfolio it
-  is `EMPTY` and has no currency. A portfolio or `ALL` whose active transactions hold no
+  `portfolios use different base currencies; no FX conversion`, X-5). Nor is it computed
+  when one symbol is recorded in more than one currency: every `BUY`, `SELL` and
+  `DIVIDEND` with a symbol of every portfolio is read, symbol and currency compared
+  upper-cased, and `ALL` is then `UNAVAILABLE`, loads no price and has one note per symbol,
+  symbols in alphabetical order,
+  `<SYMBOL>: recorded in several currencies (<CCY1>, <CCY2>[, ...]); no FX conversion`
+  (currencies upper-cased, sorted, without duplicates; the symbol spelt as its first
+  transaction has it). With no portfolio `ALL` is `EMPTY` and has no currency. A portfolio
+  or `ALL` whose active transactions hold no
   `BUY` is `EMPTY` and keeps its base currency. `BENCHMARK:<CODE>` has no series (UI2-Q8):
   `UNAVAILABLE`. A computed entity none of whose bought symbols has any close is
   `UNAVAILABLE` with its unpriced notes (ref-prefixed), also when another entity sets the
@@ -483,13 +490,18 @@ requirements left open are in `docs/product/decisions/2026-11-30-redesign-s3-com
   12 for the correlation matrix (`2y`), and for the heatmap the largest of 1 (`1D`, `1W`,
   `1M`), 3, 6 and 12 (`1Y`, `YTD`). The currency of a symbol is that of its first
   trade-like transaction (the S1 rule, shared through
-  `PortfolioAnalyticsService.transactionSeries`); in `ALL` that is the transaction of the
-  lowest portfolio id that traded the symbol (known gap, see the decision record).
+  `PortfolioAnalyticsService.transactionSeries`). Within one portfolio entity that is
+  unchanged; `ALL` never relies on it for a symbol with several currencies (see
+  "Entities").
 - **Anchor.** One date per request: the newest close date among the symbols ever bought
   by the computed entities of the request, across all of them. A trade date never moves
   it, so a trade after the last close (for example one dated on a weekend) leaves it
   unchanged. With no close at all every entity that would be computed is `UNAVAILABLE`,
-  the calculator never reads the anchor, and the UTC date of the request stands in.
+  no value depends on the anchor, and the UTC date of the request stands in. A computed
+  entity whose own newest close (among the symbols it ever bought) is before the anchor
+  keeps its values and gets the note
+  `<ref>: prices end on <yyyy-MM-dd>, before the anchor <yyyy-MM-dd>`; its status does not
+  change and an entity that is not computed never gets it.
 - **Windows.** A window holds the daily returns dated after its start, up to and
   including the anchor. Metrics and risk-return accept the periods `1M`, `3M`, `6M` and
   `1Y`; the correlation matrix uses `1Y`; the heatmap takes any of the windows below.
@@ -514,8 +526,8 @@ requirements left open are in `docs/product/decisions/2026-11-30-redesign-s3-com
   when `V(d)` or `V(d-1)` is `null` or the base `V(d-1) + I` is not positive. Trade dates
   after the newest close are not valuation dates. The series also carries `heldEver`, the
   first `BUY` trade date (`firstHeldDate`, whatever `from` is), the observation time
-  (`asOf`: the newest last observation of its base-currency priced symbols, else the
-  request time) and the unpriced notes (`<SYMBOL>: no price history`,
+  (`asOf`: the newest last observation of its base-currency priced symbols, `null` when it
+  has none, never the request time) and the unpriced notes (`<SYMBOL>: no price history`,
   `<SYMBOL>: currency <CCY> differs from base <BASE>; no FX conversion`,
   `<SYMBOL>: no close on or before <yyyy-MM-dd>`) of the entries it returned; the
   "non-positive base" note of the monthly series is not part of it.
@@ -534,9 +546,11 @@ requirements left open are in `docs/product/decisions/2026-11-30-redesign-s3-com
   - `periodReturn = prod(1 + r) - 1` over the window.
   - `volatility` = sample standard deviation (n - 1) of the defined returns x sqrt(252);
     exactly 0 when every return is equal.
-  - `annualisedReturn = (1 + periodReturn)^(252 / n) - 1`; `sharpe = (annualisedReturn -
-    riskFree) / volatility`, `null` without a `periodReturn`, a positive `volatility` or a
-    configured rate, and when the result is not finite.
+  - `annualisedReturn = (1 + periodReturn)^(365 / D) - 1`, with `D` the calendar days from
+    the window start to the anchor (not `n`: a day on which nothing was held has no
+    entry); `sharpe = (annualisedReturn - riskFree) / volatility`, `null` without a
+    `periodReturn`, a positive `volatility` or a configured rate, when `D` is not
+    positive, and when the result is not finite.
   - `maxDrawdown` = the most negative `W_t / peak_t - 1` on the wealth path `W_0 = 1`,
     `W_t = W_(t-1) x (1 + r_t)`, so it is `<= 0`.
   - `bestDay` and `worstDay` = maximum and minimum defined return; `positiveDayRatio` =
@@ -557,10 +571,11 @@ requirements left open are in `docs/product/decisions/2026-11-30-redesign-s3-com
   the request time. Its use-case result carries the note
   `no benchmark has an approved data source (UI2-Q8)` and a `null` currency; the wire
   body does not.
-- **Known limits.** An entity whose series ends before the shared anchor, or that has no
-  entries inside a covered window, gets `null` short-window values (for example `1D`) with
-  no note; a longer window chains only the days the entity has, up to its own last date,
-  and is not marked as ending early. See the decision record.
+- **Known limits.** An entity that has no entries inside a covered window gets `null` for
+  it (for example `1D`) with no note. An entity whose prices end before the shared anchor
+  keeps its values and carries the prices-end note (see "Anchor"), but a longer window of
+  it chains only the days it has, up to its own last date, and is not marked as shorter.
+  See the decision record.
 
 ### Journal and watchlists
 
