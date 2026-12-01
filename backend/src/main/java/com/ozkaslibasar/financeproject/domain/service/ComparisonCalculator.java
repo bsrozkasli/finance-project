@@ -142,7 +142,8 @@ public class ComparisonCalculator {
             if (states[i] != State.LIVE) {
                 continue;
             }
-            if (defined.get(i).size() >= MIN_SAMPLE) {
+            if (defined.get(i).size() >= MIN_SAMPLE && !allEqual(toArray(defined.get(i).values()))) {
+                // Correlation is undefined at zero variance, so a constant series gets no diagonal either.
                 cells[i][i] = BigDecimal.ONE.setScale(RATIO_SCALE);
             }
             for (int j = i + 1; j < size; j++) {
@@ -270,7 +271,7 @@ public class ComparisonCalculator {
 
         /** The defined returns, oldest first. */
         double[] values() {
-            return defined.values().stream().mapToDouble(Double::doubleValue).toArray();
+            return toArray(defined.values());
         }
     }
 
@@ -381,6 +382,10 @@ public class ComparisonCalculator {
 
     // ------------------------------------------------------------------ statistics
 
+    private static double[] toArray(Collection<Double> values) {
+        return values.stream().mapToDouble(Double::doubleValue).toArray();
+    }
+
     private static double compound(double[] returns) {
         double wealth = 1.0;
         for (double r : returns) {
@@ -451,9 +456,7 @@ public class ComparisonCalculator {
         if (common < MIN_SAMPLE) {
             return new Correlation(common, null);
         }
-        return new Correlation(common, pearson(
-                xs.stream().mapToDouble(Double::doubleValue).toArray(),
-                ys.stream().mapToDouble(Double::doubleValue).toArray()));
+        return new Correlation(common, pearson(toArray(xs), toArray(ys)));
     }
 
     private static Double pearson(double[] xs, double[] ys) {

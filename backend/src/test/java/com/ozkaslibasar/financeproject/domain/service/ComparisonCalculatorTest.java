@@ -733,13 +733,13 @@ class ComparisonCalculatorTest {
     }
 
     @Test
-    void matrix_aConstantSeries_hasAUnitDiagonalButNullCorrelations_andNoMinimumSampleNote() {
+    void matrix_aConstantSeries_hasANullDiagonalAndNullCorrelations_andNoMinimumSampleNote() {
         EntitySeries a = portfolio(1, "TRY", series(LONG_AGO, alt(25, "0.01", "-0.01")));
         EntitySeries constant = portfolio(2, "TRY", series(LONG_AGO, same(25, "0.001")));
 
         CorrelationMatrixResult result = calculator.correlation(List.of(a, constant), ANCHOR, NOW);
 
-        assertThat(result.matrix()).containsExactly(row("1.0000", null), row(null, "1.0000"));
+        assertThat(result.matrix()).containsExactly(row("1.0000", null), row(null, null));
         assertThat(result.status()).isEqualTo(AnalyticsStatus.PARTIAL);
         assertThat(result.notes()).isEmpty();
     }
