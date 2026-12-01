@@ -451,6 +451,117 @@ choices the requirements left open are in
   A portfolio with at least one breached stop loss counts once. `STOP_LOSS` items with
   status `NA` are counted separately for the note in `contracts.md`.
 
+### Comparison, correlation, risk-return, heatmap and benchmarks (redesign S3, 2026-11-30)
+
+`ComparisonService` loads inputs through ports (`PortfolioPort`, `PortfolioTransactionPort`)
+and `PortfolioSnapshotReader`; `ComparisonCalculator` holds the pure statistics (no ports
+and no clock: the anchor and the request instant are parameters). The daily return series
+comes from `PortfolioAnalyticsCalculator.dailyReturns` (`PortfolioReturnSeries`, beside
+`monthlyReturns`). The calculator and the service are registered in `DomainConfig`; the
+risk-free rates come from `ComparisonProperties` (see `operations.md`). Nothing is
+persisted and there is no migration. Wire shapes are in `contracts.md`; the choices the
+requirements left open are in `docs/product/decisions/2026-11-30-redesign-s3-comparison.md`.
+
+- **Entities.** Every distinct ref of a request is resolved once, in request order, before
+  any price is loaded. `PORTFOLIO:<id>` is a portfolio of the default user (an unknown id
+  is not-found). `ALL` is the default user's portfolios sorted by id, valued as one
+  combined book: their active transactions are concatenated in portfolio id order and the
+  time-weighted return is computed on that one ledger in the common base currency. With
+  different base currencies `ALL` is not computed (`UNAVAILABLE`, S1 note
+  `portfolios use different base currencies; no FX conversion`, X-5); with no portfolio it
+  is `EMPTY` and has no currency. A portfolio or `ALL` whose active transactions hold no
+  `BUY` is `EMPTY` and keeps its base currency. `BENCHMARK:<CODE>` has no series (UI2-Q8):
+  `UNAVAILABLE`. A computed entity none of whose bought symbols has any close is
+  `UNAVAILABLE` with its unpriced notes (ref-prefixed), also when another entity sets the
+  anchor. An entity that is not computed contributes no value and no anchor.
+- **Prices.** One `PortfolioSnapshotReader` loader serves the whole request: one
+  `PriceRefreshService.getFreshHistory(symbol, "1d", range)` fetch per symbol, shared by
+  every ref that holds it (for example `ALL` and one of its portfolios), and a thrown
+  exception is an empty series. `range` is the smallest of `3mo`, `6mo`, `1y`, `2y`, `5y`
+  covering `m + 1` months, where `m` is the longest look-back of the request: the period
+  in months for metrics and risk-return (`1M` `3mo`, `3M` `6mo`, `6M` `1y`, `1Y` `2y`),
+  12 for the correlation matrix (`2y`), and for the heatmap the largest of 1 (`1D`, `1W`,
+  `1M`), 3, 6 and 12 (`1Y`, `YTD`). The currency of a symbol is that of its first
+  trade-like transaction (the S1 rule, shared through
+  `PortfolioAnalyticsService.transactionSeries`); in `ALL` that is the transaction of the
+  lowest portfolio id that traded the symbol (known gap, see the decision record).
+- **Anchor.** One date per request: the newest close date among the symbols ever bought
+  by the computed entities of the request, across all of them. A trade date never moves
+  it, so a trade after the last close (for example one dated on a weekend) leaves it
+  unchanged. With no close at all every entity that would be computed is `UNAVAILABLE`,
+  the calculator never reads the anchor, and the UTC date of the request stands in.
+- **Windows.** A window holds the daily returns dated after its start, up to and
+  including the anchor. Metrics and risk-return accept the periods `1M`, `3M`, `6M` and
+  `1Y`; the correlation matrix uses `1Y`; the heatmap takes any of the windows below.
+  Starts are calendar offsets from the anchor:
+
+| Window | Start |
+|---|---|
+| `1D` | anchor minus 1 day |
+| `1W` | anchor minus 7 days |
+| `1M`, `3M`, `6M` | anchor minus 1, 3 or 6 calendar months |
+| `1Y` | anchor minus 1 year |
+| `YTD` | 31 December of the year before the anchor's year |
+
+- **Daily return series.** `PortfolioReturnSeries.dailyReturns(base, transactions, series,
+  from, now)` uses the valuation dates, the flow timing (inflows at the start of the day,
+  outflows at the end), the base-currency flows and the formula of the S1 sleeve
+  time-weighted return, and `monthlyReturns` is unchanged. It returns one entry per
+  valuation date after `from` on which something was held that day or on the previous
+  valuation date. A date with nothing held then or before has no entry, so a position
+  that is sold in full and bought again later leaves its flat days without entries and
+  the chained return skips them as cash at zero return. An entry is `null` (undefined)
+  when `V(d)` or `V(d-1)` is `null` or the base `V(d-1) + I` is not positive. Trade dates
+  after the newest close are not valuation dates. The series also carries `heldEver`, the
+  first `BUY` trade date (`firstHeldDate`, whatever `from` is), the observation time
+  (`asOf`: the newest last observation of its base-currency priced symbols, else the
+  request time) and the unpriced notes (`<SYMBOL>: no price history`,
+  `<SYMBOL>: currency <CCY> differs from base <BASE>; no FX conversion`,
+  `<SYMBOL>: no close on or before <yyyy-MM-dd>`) of the entries it returned; the
+  "non-positive base" note of the monthly series is not part of it.
+- **Evidence in a window.** For an entity and a window, `n` is the number of defined
+  returns and `u` the number of undefined entries (`null`) inside it.
+  - Coverage: the window is covered when `firstHeldDate` is on or before its start.
+  - The chained values `periodReturn` and `maxDrawdown` (and so `sharpe`, and a heatmap
+    value) need a covered window with `u = 0` and at least one entry; otherwise they are
+    `null`. Chain-linking across a gap would invent the missing day.
+  - The distribution values `volatility`, `bestDay`, `worstDay` and `positiveDayRatio`
+    need `n >= 20` and use the defined returns only, covered or not.
+  - A correlation needs 20 common days on which both entities have a defined return;
+    coverage does not apply to it.
+- **Formulas.** Computed in `double` and rounded once to the wire scale (6 for fractions,
+  4 for Sharpe and correlation), `HALF_UP`.
+  - `periodReturn = prod(1 + r) - 1` over the window.
+  - `volatility` = sample standard deviation (n - 1) of the defined returns x sqrt(252);
+    exactly 0 when every return is equal.
+  - `annualisedReturn = (1 + periodReturn)^(252 / n) - 1`; `sharpe = (annualisedReturn -
+    riskFree) / volatility`, `null` without a `periodReturn`, a positive `volatility` or a
+    configured rate, and when the result is not finite.
+  - `maxDrawdown` = the most negative `W_t / peak_t - 1` on the wealth path `W_0 = 1`,
+    `W_t = W_(t-1) x (1 + r_t)`, so it is `<= 0`.
+  - `bestDay` and `worstDay` = maximum and minimum defined return; `positiveDayRatio` =
+    defined returns above 0 / `n`.
+  - Correlation = Pearson on the common days, clamped to `[-1, 1]`; `null` when either
+    series is constant on those days (zero variance), also for the matrix diagonal (see
+    "Correlation matrix" in `contracts.md`).
+  - `beta` is `null` for every entity: it needs a BIST 100 series, which has no approved
+    source (UI2-Q8).
+- **Risk-free rate.** `riskFree` is the annual rate configured for the response currency
+  (the common base currency of the entities, `null` when they differ or none has one). It
+  is never defaulted; `RiskMetricsCalculator`'s fixed daily rate is not used.
+- **Better side.** Decided on the rounded wire values: `A` when A is higher, `B` when B is
+  higher (lower volatility is better), `NONE` on a tie or a `null`; `beta` is `NONE`.
+- **Status rules** are in `contracts.md`. Permanent gaps (`beta`, and `sharpe` while no
+  rate applies) do not lower an entity's status.
+- **Benchmarks.** `ComparisonService.benchmarks()` answers `UNAVAILABLE` with no items and
+  the request time. Its use-case result carries the note
+  `no benchmark has an approved data source (UI2-Q8)` and a `null` currency; the wire
+  body does not.
+- **Known limits.** An entity whose series ends before the shared anchor, or that has no
+  entries inside a covered window, gets `null` short-window values (for example `1D`) with
+  no note; a longer window chains only the days the entity has, up to its own last date,
+  and is not marked as ending early. See the decision record.
+
 ### Journal and watchlists
 
 - Journal trades persist through `JournalTradePort`; controllers do not keep

@@ -146,6 +146,11 @@ Every path below is relative to `/api/v1`.
 | Risk and stops | `GET /portfolios/{portfolioId}/target-weights` | The stored targets, or the default policy with `isDefault` `true` when none are stored. `404` for an unknown portfolio. Fixture `redesign-target-weights.json` |
 | Risk and stops | `PUT /portfolios/{portfolioId}/target-weights` | Body `{"targets": [{"key": <string>, "weight": <number>}]}` replaces every stored target and answers like `GET`. `400` for a missing or malformed body, a missing `targets` or a non-numeric weight; `404` for an unknown portfolio; `422` (standard error body) with message `targets must not be empty`, `invalid key`, `duplicate key <KEY>`, `weight out of range for <KEY>` or `weights must sum to 1`. Fixture `redesign-target-weights.json` |
 | Risk and stops | `GET /portfolios/{portfolioId}/rebalance-suggestions?thresholdPp=` | Informational gap between target and current weight per key; no quantity and no order. `thresholdPp` defaults to `5` and must satisfy `0 < thresholdPp <= 100`, else `400` (also when it is not a number). `404` for an unknown portfolio. Fixture `redesign-rebalance-suggestions.json` |
+| Comparison | `GET /benchmarks` | The benchmark catalogue: always `UNAVAILABLE` with `items: []` while no benchmark has an approved source (UI2-Q8). The body is exactly `status`, `asOf` and `items`, with no `currency` and no `notes`. See "Comparison, returns heatmap and benchmarks (additive, 2026-11-30)". Fixture `redesign-benchmarks.json` |
+| Comparison | `GET /returns/heatmap?refs=&windows=` | Period return per entity and window. `refs` is required (1 to 10 refs); `windows` is a comma-separated list of `1D`, `1W`, `1M`, `3M`, `6M`, `1Y` or `YTD` (default `1D,1W,1M,3M,1Y`, also when blank). `400` for a missing `refs`, an invalid ref, a list of another size or an invalid window; `404` for an unknown portfolio. Fixture `redesign-returns-heatmap.json` |
+| Comparison | `GET /comparison/metrics?a=&b=&period=` | Side-by-side metrics of two entities. `a` and `b` are required refs; `period` is `1M`, `3M`, `6M` or `1Y` (default `1Y`, also when blank). `400` for a missing `a` or `b`, an invalid ref or an invalid period; `404` for an unknown portfolio. Fixture `redesign-comparison-metrics.json` |
+| Comparison | `GET /comparison/correlation-matrix?refs=` | Pearson correlation of the daily returns of 1 to 10 refs over the last year. `400` for a missing `refs`, an invalid ref or a list of another size; `404` for an unknown portfolio. Fixture `redesign-correlation-matrix.json` |
+| Comparison | `GET /comparison/risk-return?refs=&period=` | One volatility and period-return point per ref, in request order. `refs` as above, `period` as in metrics; `400` and `404` as in metrics. Fixture `redesign-risk-return.json` |
 
 ### CSV import schema v1
 
@@ -623,6 +628,173 @@ Overview changes (S1 route):
   `risk levels await owner confirmation of the risk score (UI2-Q6)`. Card `riskScore`
   and `riskLevel` stay `null`.
 
+### Comparison, returns heatmap and benchmarks (additive, 2026-11-30)
+
+Redesign slice S3 adds the five routes listed under "Comparison" above
+(`ComparisonController`, user `default`). All of them are additive; the one change
+outside them is the answer to a missing required query parameter (see "Wire rules").
+The `/comparison/...` paths do not overlap the legacy `/portfolio/performance/comparison`.
+The requirement source is `docs/spec/proposed/ui-redesign-v2.md`; the choices the
+requirements left open are in `docs/product/decisions/2026-11-30-redesign-s3-comparison.md`.
+The anchor, windows, daily returns and formulas are in `domain-and-data.md`; the
+risk-free rate settings are in `operations.md`.
+
+Refs. An entity is named by a ref:
+
+| Ref | Entity | `label` |
+|---|---|---|
+| `ALL` | Every portfolio of the default user, valued as one combined book | `Toplam portföy` |
+| `PORTFOLIO:<id>` | One portfolio; `<id>` is a positive integer | the portfolio name |
+| `BENCHMARK:<CODE>` | A benchmark; `<CODE>` is 1 to 16 letters or digits, upper-cased before use | the code |
+
+- `ALL`, `PORTFOLIO:` and `BENCHMARK:` are case-sensitive. A response `ref` is the
+  canonical form (`ALL`, `PORTFOLIO:<id>`, `BENCHMARK:<CODE>` with an upper-case code).
+- `refs` is a comma-separated list of 1 to 10 refs; each item is trimmed, and order and
+  duplicates are kept (a repeated ref is answered at every position and computed once).
+  `a` and `b` are single refs and are not trimmed.
+
+Envelope: every response except `GET /benchmarks` uses the envelope of "Portfolio
+analytics" above (`status`, `asOf`, `currency`, `notes`; HTTP `200`, including `EMPTY`
+and `UNAVAILABLE`). `GET /benchmarks` carries `status`, `asOf` and `items` only.
+
+- `currency` is the common base currency of the entities that have one. It is `null`
+  when they differ (note
+  `entities use different base currencies; each return is in its own currency`) and when
+  none has one (only benchmarks, a mixed-currency `ALL`, or an `ALL` without portfolios).
+  A portfolio that never bought anything keeps its base currency.
+- `asOf` is the newest observation time among the series of the computed entities, else
+  the request time. On `GET /benchmarks` it is the request time.
+
+Wire rules:
+
+- Fractions (`periodReturn`, `volatility`, `maxDrawdown`, `bestDay`, `worstDay`,
+  `positiveDayRatio`, every heatmap value, every risk-return value) are ratios rounded to
+  6 decimals, `HALF_UP`. `sharpe`, `correlation` and every matrix cell are rounded to
+  4 decimals. `riskFreeRate` is the configured decimal as given (`0.35` = 35 %). All are
+  JSON numbers; each statistic is computed once in double precision and rounded once.
+- Every field is always present. Missing evidence is an explicit `null` with a status and
+  a note; it is never `0` or an estimate. `beta` is always `null`.
+- `400` (standard error body): `invalid ref <value>`, `refs must contain 1 to 10 entries`
+  (a blank or oversized list), `invalid period <value>` (any value other than `1M`, `3M`,
+  `6M` or `1Y`, case-sensitive), `invalid window <value>` (any item, after trimming, other
+  than `1D`, `1W`, `1M`, `3M`, `6M`, `1Y` or `YTD`, case-sensitive, empty items included) and
+  `Required parameter '<name>' is missing` for a missing `refs`, `a` or `b`. The
+  missing-parameter handler is global: before slice S3 a missing required query parameter
+  fell through to the general handler and answered `500`.
+- `404`: an unknown `PORTFOLIO:<id>` (standard error body, message
+  `Portfolio not found: <id>`). `ALL` never answers `404`.
+- Check order: every parameter is validated (`400`) first, then every distinct ref is
+  resolved (`404`), and only then are prices loaded. A rejected request makes no price
+  fetch.
+
+Per route (fields beyond the envelope):
+
+| Route | Fields |
+|---|---|
+| benchmarks | `items[]` (`code`, `name`, `kind`, `currency`, `source`); always `[]` today |
+| heatmap | `windows[]` (the request echoed in order), `rows[]` (`ref`, `label`, `values[]`: one value per window, in window order) |
+| metrics | `riskFreeRate`, `riskFreeSource`, `correlation`, `a` and `b` (`ref`, `label`, `periodReturn`, `volatility`, `sharpe`, `maxDrawdown`, `beta`, `bestDay`, `worstDay`, `positiveDayRatio`), `better` |
+| correlation-matrix | `labels[]` (one per requested ref), `matrix[][]` (square, aligned with `labels`) |
+| risk-return | `points[]` (`ref`, `label`, `volatility`, `periodReturn`), one per requested ref |
+
+Benchmarks:
+
+- `GET /benchmarks` answers `UNAVAILABLE`, `items: []`. The reason (UI2-Q8: no benchmark
+  series has an approved data source) is not on the wire, because the body has only
+  `status`, `asOf` and `items`; it is visible as the status and in this document.
+- A well-formed `BENCHMARK:<CODE>` ref is accepted, but every value for it is `null`, its
+  entity status is `UNAVAILABLE` and its label is the code.
+
+Entities that are not computed (all their values are `null`):
+
+| Entity | Entity status | Notes |
+|---|---|---|
+| `BENCHMARK:<CODE>` | `UNAVAILABLE` | `BENCHMARK:<CODE>: no benchmark series has an approved source (UI2-Q8)` |
+| `ALL` when the portfolios use different base currencies | `UNAVAILABLE` | `portfolios use different base currencies; no FX conversion` |
+| `ALL` without portfolios, or a portfolio or `ALL` that never bought anything | `EMPTY` | none |
+| A portfolio (or `ALL`) none of whose bought symbols has any close | `UNAVAILABLE` | the unpriced notes below, each prefixed `<ref>: ` |
+
+Metrics (`GET /comparison/metrics`):
+
+- `better` is an object with exactly the keys `periodReturn`, `volatility`, `sharpe`,
+  `maxDrawdown`, `beta`, `bestDay`, `worstDay`, `positiveDayRatio`, in that order, each
+  `A`, `B` or `NONE`. Higher wins, except `volatility`, where lower wins. A tie of the
+  rounded wire values, or a `null` on either side, gives `NONE`; `beta` is always `NONE`.
+- `correlation` is the Pearson coefficient of the two entities' daily returns on the days
+  both have one; `null` without 20 common daily returns, with a zero-variance side, or
+  when either entity is not computed.
+- `riskFreeRate` and `riskFreeSource` are those configured for the response `currency`
+  (`operations.md`); both are `null`, and `sharpe` is `null`, when none is configured
+  or the response has no `currency`.
+- The metric values and their evidence rules (window, coverage, minimum sample) are in
+  `domain-and-data.md`.
+
+Correlation matrix:
+
+- `matrix[i][j]` is the correlation of the entities at positions `i` and `j` over the
+  window `(anchor - 1 year, anchor]`. The matrix is symmetric. The diagonal is `1.0000`
+  when the entity has 20 or more defined daily returns in the window, else `null`; it is also
+  `null` for a series with zero variance, because the coefficient is undefined there. An
+  off-diagonal cell is `null` without 20 common daily returns or with a zero-variance
+  side (no note for the zero variance), and any cell involving an entity that is not
+  computed is `null`.
+
+Risk-return:
+
+- A point's `volatility` and `periodReturn` follow the metrics rules for the `period`
+  (`volatility` needs 20 daily returns; `periodReturn` needs coverage and no undefined
+  day). `sharpe` is not part of a point.
+
+Heatmap:
+
+- A value is the `periodReturn` of its window (coverage and no undefined day; no minimum
+  sample). Every row has one value per window, in window order; `windows` echoes the
+  request.
+
+Status. In the metrics answer each entity counts as `EMPTY` (it never bought anything),
+`UNAVAILABLE` (a benchmark, a mixed-currency `ALL`, a portfolio none of whose bought
+symbols has a close, or no non-null metric), `AVAILABLE` (every metric except `beta` is
+non-null; `sharpe` is excused while no risk-free rate applies) or `PARTIAL`.
+For the matrix, the heatmap and risk-return the unit is a cell: every matrix cell
+(diagonal included), every heatmap value, and the `volatility` and the `periodReturn` of
+every point. A cell is `EMPTY` if an involved entity is `EMPTY`, else `AVAILABLE` when it
+is non-null, else `UNAVAILABLE`. The response status is:
+
+| Units | Response `status` |
+|---|---|
+| every unit `EMPTY` | `EMPTY` |
+| every unit `AVAILABLE` | `AVAILABLE` |
+| none `AVAILABLE` or `PARTIAL` | `UNAVAILABLE` |
+| anything else | `PARTIAL` |
+
+The permanent gaps (`beta`, and `sharpe` while no risk-free rate applies) do not lower
+the status, and an `EMPTY` unit beside an `AVAILABLE` one makes the response `PARTIAL`.
+
+Notes written by the backend (`<ref>` is the canonical ref; notes are de-duplicated and
+keep the order of first appearance):
+
+- Unpriced and close-less holdings, prefixed with the ref: `<ref>: <SYMBOL>: no price history`,
+  `<ref>: <SYMBOL>: currency <CCY> differs from base <BASE>; no FX conversion` and
+  `<ref>: <SYMBOL>: no close on or before <yyyy-MM-dd>`. A computed entity lists them for
+  the dates after the earliest window start of the request.
+- `<ref>: history shorter than <window>` (`<window>` is the `period` on metrics and
+  risk-return and the window code on the heatmap): the entity's first purchase is after
+  the window start.
+- `<ref>: <k> daily return(s) undefined in the window` (metrics and risk-return) and
+  `<ref>: <k> daily return(s) undefined in the <WINDOW> window` (heatmap, with the window
+  code): `<k>` days of the window have no defined return.
+- `<ref>: fewer than 20 daily returns` (metrics, risk-return and correlation matrix):
+  fewer than 20 defined daily returns in the window.
+- `correlation needs 20 common daily returns` (metrics and correlation matrix): two
+  computed entities have fewer than 20 common defined days. It is not added when an
+  entity is not computed, nor when the days suffice but a side has zero variance.
+- `entities use different base currencies; each return is in its own currency`.
+- Metrics only: `no common currency; Sharpe is null` (some entity is computed and the
+  entities use different base currencies), `no risk-free rate configured for <CCY>; Sharpe is null`
+  (some entity is computed, the currency is common and no rate is configured for it) and
+  `beta needs a BIST 100 series, which has no approved source (UI2-Q8)` (always).
+- The notes of the entities that are not computed, as in the table above.
+
 ### Shared contract fixtures
 
 `docs/contracts/fixtures/` holds representative Spring response bodies that both
@@ -632,9 +804,12 @@ fixture with a strict schema mirroring the types exported through
 `frontend/src/api/client.ts`. Fixture values
 are test data, not market data. Covered today: portfolio summary, performance,
 enriched positions, the smart report, the backend error body, the eight
-`redesign-portfolio-*.json` portfolio-analytics responses, and the S2 responses
+`redesign-portfolio-*.json` portfolio-analytics responses, the S2 responses
 `redesign-stop-levels.json`, `redesign-stop-level.json`, `redesign-risk-alerts.json`,
-`redesign-target-weights.json` and `redesign-rebalance-suggestions.json`.
+`redesign-target-weights.json` and `redesign-rebalance-suggestions.json`, and the S3
+responses `redesign-benchmarks.json` (shape-only: its item is invented, because the live
+answer has no items), `redesign-returns-heatmap.json`, `redesign-comparison-metrics.json`,
+`redesign-correlation-matrix.json` and `redesign-risk-return.json`.
 
 ### Partial research
 

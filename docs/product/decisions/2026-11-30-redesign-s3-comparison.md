@@ -6,7 +6,7 @@
 
 **Scope:** The five `Comparison` routes (`GET /benchmarks`, `/returns/heatmap`, `/comparison/metrics`, `/comparison/correlation-matrix`, `/comparison/risk-return`), a daily return series added beside the S1 monthly returns, and the optional risk-free rate configuration. Plan: `docs/superpowers/plans/2026-11-30-redesign-s3-comparison-backend.md`. No migration: S3 persists nothing.
 
-**State:** Accepted; implementation pending on `feat/redesign-s3-comparison`.
+**State:** Implemented on `feat/redesign-s3-comparison`; documented in `docs/spec/current-system/contracts.md`, `domain-and-data.md` and `operations.md`.
 
 ## Decisions
 
@@ -64,6 +64,40 @@
     - The heatmap, correlation and risk-return statuses use the same rule over their cells.
 16. **`currency`** is the common base currency of the portfolio entities. It is `null` when they differ (with a note that each return is in its own currency) or when there is no portfolio entity. `asOf` is the newest observation time among the series used, else the clock.
 17. **History range.** Prices load through the S1 loader with `rangeCovering(months + 1)`, so a 1Y window reads two years. There is one fetch per symbol per request.
+
+### Implementation rulings (2026-12-01)
+
+These are choices made during implementation where the plan was silent or wrong. The coordinating agent ruled on each one, and each was checked against the code before it was recorded here.
+
+18. **A zero-variance series has no correlation, not even with itself.**
+    - The correlation-matrix diagonal is `null` for a zero-variance series even with 20 or more returns, because Pearson is undefined there. The plan said the diagonal is `1.0000` from 20 returns, and the proposed OpenAPI described it as always 1. Both are corrected.
+    - An off-diagonal cell with a zero-variance side is also `null`, with no note.
+19. **The heatmap undefined-day note names the window.**
+    - The text is `<ref>: <k> daily return(s) undefined in the <WINDOW> window`.
+    - Metrics and risk-return use the generic text `<ref>: <k> daily return(s) undefined in the window`.
+20. **No "correlation needs 20 common daily returns" note for an entity that is not computed.** An entity that is forced (benchmark, mixed-currency `ALL`, a portfolio without any close) or never held adds no such note, in metrics and in the matrix.
+21. **Cell-level status for the matrix, the heatmap and risk-return.**
+    - A cell is `EMPTY` if an involved entity is `EMPTY`, else `AVAILABLE` when it is non-null, else `UNAVAILABLE`.
+    - The response rule of decision 15 then applies over the cells.
+22. **Notes from forced entities.**
+    - The mixed-currency `ALL` note (`portfolios use different base currencies; no FX conversion`) and the benchmark note (`BENCHMARK:<CODE>: no benchmark series has an approved source (UI2-Q8)`) are used verbatim.
+    - The no-close notes of a forced-`UNAVAILABLE` portfolio carry the ref prefix, for example `PORTFOLIO:1: AAA: no price history`.
+    - A portfolio with no close for any bought symbol is forced to `UNAVAILABLE` even when another entity sets the anchor.
+23. **A never-held entity is forced to `EMPTY` and keeps its currency.** It still counts toward the response `currency` and the risk-free rate lookup. `ALL` without portfolios has no currency.
+24. **`GET /benchmarks` serializes only `status`, `asOf` and `items`.**
+    - It has no `currency` and no `notes`, because the proposed OpenAPI and the frontend zod schema define exactly that.
+    - The UI2-Q8 reason is therefore visible only as `UNAVAILABLE` plus this documentation. The use-case result still carries the note.
+25. **A missing required query parameter answers the standard `400`.**
+    - The message is `Required parameter '<name>' is missing`. Before, it fell through to the general handler and answered `500`.
+    - No consumer relied on the `500`. The handler is global, so every route with a required query parameter gets it.
+26. **`ComparisonProperties` rejects more than the plan listed.** Besides a rate outside `[-1, 1]` and a blank source, startup also fails for a missing rate and for keys that differ only in case.
+27. **`PortfolioAnalyticsService.transactionSeries` was extracted as a package-private static.** S3 shares the S1 per-symbol currency choice through it. S1 behavior is unchanged: the instance method delegates to it with a new loader.
+
+### Known costs and follow-ups
+
+- **Known gap: `ALL` and a symbol recorded in two currencies.** In `ALL`, a symbol recorded with different currencies in different portfolios takes the currency of the lowest portfolio id. The result depends on id order, and no note is emitted. The final branch review will decide whether this is fixed.
+- **Short windows can be `null` without a note.** A portfolio whose series ends before the shared anchor, or that has no entries inside a covered window, gets `null` short-window values with no explaining note.
+- **The zod `Benchmark.currency` and `source` fields are optional but not nullable,** while the DTO always serializes them. This must be settled before a benchmark source is approved.
 
 ## Cost if wrong
 

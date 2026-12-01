@@ -363,7 +363,7 @@ paths:
         - {name: refs, in: query, required: true, schema: {type: string}}
       responses:
         '200':
-          description: Square matrix, diagonal 1
+          description: Square matrix; the diagonal is 1, or null when a series has fewer than 20 daily returns or zero variance
           content:
             application/json:
               schema: {$ref: '#/components/schemas/CorrelationMatrix'}

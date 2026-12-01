@@ -99,7 +99,7 @@ Entity status:
 - **riskFreeRate / riskFreeSource.** The configured entry for `currency`, else both `null`.
 - **correlation (metrics).** Pearson over the dates in W where both A and B have a defined return. Scale 4. `null` when there are fewer than 20 common days or either side has zero variance; add the note `correlation needs 20 common daily returns` in the first case.
 - **better.** It is a `LinkedHashMap` with the keys in this order: `periodReturn, volatility, sharpe, maxDrawdown, beta, bestDay, worstDay, positiveDayRatio`. The values are `A`, `B` or `NONE` per decision 11, compared on the scaled wire values.
-- **Correlation matrix.** `labels` are the entity labels in ref order. `matrix[i][j]` is the Pearson value over the 1Y window, using the same rule. The diagonal is `1.0000` when the entity has ≥ 20 defined returns, else `null`.
+- **Correlation matrix.** `labels` are the entity labels in ref order. `matrix[i][j]` is the Pearson value over the 1Y window, using the same rule. The diagonal is `1.0000` when the entity has ≥ 20 defined returns, else `null`. It is also `null` when the series has zero variance, even with 20 or more returns, because Pearson is undefined there.
 - **Risk-return.** One point per ref: `{ref, label, volatility, periodReturn}`, as in the metrics.
 - **Heatmap.** `windows` echoes the requested windows in order. Each row is `{ref, label, values}`, and each value is the window's `periodReturn` rule (coverage plus no undefined entries).
 - **Benchmarks.** `status UNAVAILABLE`, `currency null`, `items []`, notes `["no benchmark has an approved data source (UI2-Q8)"]`, `asOf = clock.instant()`.
