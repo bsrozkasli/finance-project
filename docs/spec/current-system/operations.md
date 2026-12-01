@@ -132,9 +132,9 @@ tests for success, empty response, provider failure, and fallback ordering.
   `EMPTY`. `MarketCalendarPort.fetchEarnings` and `GET /calendar/earnings` are unchanged
   and still return an empty list on failure.
 - Portfolio comparison (`GET /comparison/metrics`, `/comparison/correlation-matrix`,
-  `/comparison/risk-return`, `GET /returns/heatmap` and `GET /benchmarks`) reads daily
-  closes through `PriceRefreshService.getFreshHistory`, one fetch per symbol per request,
-  and calls no other provider. A symbol whose fetch throws or returns nothing is unpriced:
+  `/comparison/risk-return` and `GET /returns/heatmap`) reads daily closes through
+  `PriceRefreshService.getFreshHistory`, one fetch per symbol per request, and calls no
+  other provider; `GET /benchmarks` calls no provider. A symbol whose fetch throws or returns nothing is unpriced:
   its days are undefined, the chained values are `null`, and the notes name the symbol;
   nothing is estimated. Benchmarks and `beta` stay unavailable (no benchmark series has an
   approved source, UI2-Q8), and `sharpe` is `null` until a risk-free rate is configured
