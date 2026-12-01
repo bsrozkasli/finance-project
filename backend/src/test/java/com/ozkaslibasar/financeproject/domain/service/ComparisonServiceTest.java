@@ -63,6 +63,8 @@ class ComparisonServiceTest {
     private static final String MIXED_ALL_NOTE = "portfolios use different base currencies; no FX conversion";
     private static final String MIXED_ENTITIES_NOTE =
             "entities use different base currencies; each return is in its own currency";
+    private static final String AAA_SEVERAL_CURRENCIES_NOTE =
+            "AAA: recorded in several currencies (TRY, USD); no FX conversion";
     private static final String NO_TRY_RATE_NOTE = "no risk-free rate configured for TRY; Sharpe is null";
     private static final String BIST_NOTE = "BENCHMARK:BIST100: no benchmark series has an approved source (UI2-Q8)";
 
@@ -271,6 +273,127 @@ class ComparisonServiceTest {
         assertThat(result.asOf()).isEqualTo(NOW);
         verify(transactionPort, never()).findByPortfolioIdAndUserId(anyLong(), anyString());
         verify(priceRefresh, never()).getFreshHistory(anyString(), anyString(), anyString());
+    }
+
+    // ------------------------------------------------- ALL with a symbol in several currencies
+
+    /**
+     * The currency of a symbol is that of its first trade-like transaction, and {@code ALL} concatenates the
+     * portfolios in id order, so without a rule the answer would depend on the id order. P1 and P2 record AAA in USD
+     * and TRY (once each way round); both id orders give the same unavailable answer and no price is fetched.
+     */
+    @ParameterizedTest
+    @CsvSource({"USD,TRY", "TRY,USD"})
+    void allIsUnavailableWhenOneSymbolIsRecordedInSeveralCurrenciesWhateverThePortfolioIdOrder(String first,
+                                                                                               String second) {
+        portfolio(1L, "TRY");
+        portfolio(2L, "TRY");
+        trade(1L, PortfolioTransactionAction.BUY, "AAA", "10", "100", first, "2026-11-20");
+        trade(2L, PortfolioTransactionAction.BUY, "AAA", "10", "100", second, "2026-11-23");
+        history("AAA", "2026-11-20", "100", "2026-11-26", "100", "2026-11-27", "110");
+
+        ReturnsHeatmapResult result = service.heatmap("ALL", "1D");
+
+        assertThat(result.status()).isEqualTo(AnalyticsStatus.UNAVAILABLE);
+        assertThat(result.notes()).containsExactly(AAA_SEVERAL_CURRENCIES_NOTE);
+        assertThat(result.currency()).isNull();
+        assertThat(result.rows()).hasSize(1);
+        assertThat(result.rows().get(0).ref()).isEqualTo("ALL");
+        assertThat(result.rows().get(0).values()).containsExactly((BigDecimal) null);
+        assertThat(result.asOf()).isEqualTo(NOW);
+        verify(priceRefresh, never()).getFreshHistory(anyString(), anyString(), anyString());
+    }
+
+    @ParameterizedTest
+    @CsvSource({"BUY,10,100", "SELL,1,100", "DIVIDEND,0,5"})
+    void everyTradeLikeActionCountsTowardTheCurrenciesOfASymbol(String action, String quantity, String price) {
+        portfolio(1L, "TRY");
+        portfolio(2L, "TRY");
+        buy(1L, "AAA", "10", "100", "2026-11-20");
+        trade(2L, PortfolioTransactionAction.valueOf(action), "AAA", quantity, price, "USD", "2026-11-23");
+
+        ComparisonMetricsResult result = service.metrics("ALL", "ALL", "1M");
+
+        assertThat(result.status()).isEqualTo(AnalyticsStatus.UNAVAILABLE);
+        assertThat(result.notes()).contains(AAA_SEVERAL_CURRENCIES_NOTE);
+        verify(priceRefresh, never()).getFreshHistory(anyString(), anyString(), anyString());
+    }
+
+    /** Two symbols, the second recorded in three currencies: one note each, symbols and currencies sorted. */
+    @Test
+    void severalCurrencyNotesListSymbolsAlphabeticallyAndCurrenciesSortedAndDeduplicated() {
+        portfolio(1L, "TRY");
+        portfolio(2L, "TRY");
+        trade(1L, PortfolioTransactionAction.BUY, "BBB", "10", "100", "USD", "2026-11-20");
+        trade(1L, PortfolioTransactionAction.BUY, "AAA", "10", "100", "USD", "2026-11-20");
+        trade(2L, PortfolioTransactionAction.BUY, "BBB", "10", "100", "TRY", "2026-11-23");
+        trade(2L, PortfolioTransactionAction.BUY, "AAA", "10", "100", "TRY", "2026-11-23");
+        trade(2L, PortfolioTransactionAction.BUY, "AAA", "10", "100", "EUR", "2026-11-24");
+        trade(2L, PortfolioTransactionAction.BUY, "AAA", "10", "100", "USD", "2026-11-25");
+
+        ReturnsHeatmapResult result = service.heatmap("ALL", "1D");
+
+        assertThat(result.notes()).containsExactly(
+                "AAA: recorded in several currencies (EUR, TRY, USD); no FX conversion",
+                "BBB: recorded in several currencies (TRY, USD); no FX conversion");
+        verify(priceRefresh, never()).getFreshHistory(anyString(), anyString(), anyString());
+    }
+
+    /** One portfolio is enough: the rule is about the transactions of every portfolio, not about a pair of them. */
+    @Test
+    void aSingleTradingPortfolioRecordingASymbolInTwoCurrenciesMakesAllUnavailable() {
+        portfolio(1L, "TRY");
+        buy(1L, "AAA", "10", "100", "2026-11-20");
+        trade(1L, PortfolioTransactionAction.BUY, "AAA", "10", "100", "USD", "2026-11-23");
+
+        ReturnsHeatmapResult result = service.heatmap("ALL", "1D");
+
+        assertThat(result.status()).isEqualTo(AnalyticsStatus.UNAVAILABLE);
+        assertThat(result.notes()).containsExactly(AAA_SEVERAL_CURRENCIES_NOTE);
+    }
+
+    /**
+     * S1's rule stays per portfolio: P1 (USD) is unpriced against its TRY base, P2 (TRY) is priced, and neither
+     * gets the {@code ALL} note, which only the {@code ALL} entity carries.
+     */
+    @Test
+    void thePerPortfolioRuleIsUnchangedForASymbolRecordedInOneCurrencyPerPortfolio() {
+        portfolio(1L, "TRY");
+        portfolio(2L, "TRY");
+        trade(1L, PortfolioTransactionAction.BUY, "AAA", "10", "100", "USD", "2026-11-23");
+        trade(2L, PortfolioTransactionAction.BUY, "AAA", "10", "100", "TRY", "2026-11-23");
+        history("AAA", "2026-11-20", "100", "2026-11-26", "100", "2026-11-27", "110");
+
+        ReturnsHeatmapResult result = service.heatmap("PORTFOLIO:1,PORTFOLIO:2,ALL", "1D");
+
+        assertCell(result.rows().get(0).values().get(0), null);
+        assertCell(result.rows().get(1).values().get(0), "0.100000");
+        assertCell(result.rows().get(2).values().get(0), null);
+        assertThat(result.notes()).contains(AAA_SEVERAL_CURRENCIES_NOTE,
+                "PORTFOLIO:1: AAA: currency USD differs from base TRY; no FX conversion");
+        assertThat(result.notes()).doesNotContain("PORTFOLIO:2: " + AAA_SEVERAL_CURRENCIES_NOTE);
+        // ALL loads no price, P1 and P2 share the one AAA fetch.
+        verify(priceRefresh, times(1)).getFreshHistory(anyString(), anyString(), anyString());
+    }
+
+    /**
+     * Not conflicts: a currency spelt in another case (the transaction record upper-cases it, the service compares
+     * case-insensitively all the same), and a FEE that names the symbol in another currency (not trade-like).
+     */
+    @Test
+    void sameCurrencyInAnotherCaseAndANonTradeLikeActionAreNoConflict() {
+        portfolio(1L, "TRY");
+        portfolio(2L, "TRY");
+        trade(1L, PortfolioTransactionAction.BUY, "AAA", "10", "100", "try", "2026-11-20");
+        trade(2L, PortfolioTransactionAction.BUY, "AAA", "5", "100", "TRY", "2026-11-23");
+        trade(2L, PortfolioTransactionAction.FEE, "AAA", "0", "0", "USD", "2026-11-24");
+        history("AAA", "2026-11-20", "100", "2026-11-26", "100", "2026-11-27", "110");
+
+        ReturnsHeatmapResult result = service.heatmap("ALL", "1D");
+
+        assertCell(result.rows().get(0).values().get(0), "0.100000");
+        assertThat(result.status()).isEqualTo(AnalyticsStatus.AVAILABLE);
+        assertThat(result.notes()).isEmpty();
     }
 
     @Test

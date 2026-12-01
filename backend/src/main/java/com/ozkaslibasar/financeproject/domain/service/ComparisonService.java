@@ -28,9 +28,11 @@ import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.NoSuchElementException;
 import java.util.Set;
+import java.util.TreeMap;
 import java.util.TreeSet;
 import java.util.function.UnaryOperator;
 
@@ -43,9 +45,10 @@ import java.util.function.UnaryOperator;
  * of the request) and one anchor date: the newest close among the symbols the requested portfolio entities ever
  * bought. Trade dates never move the anchor. Every distinct ref is computed once and reused in request order.
  *
- * <p>An entity that cannot be computed is not left to the calculator: a benchmark, a mixed-currency {@code ALL} and
- * a portfolio none of whose bought symbols has any close are {@code UNAVAILABLE} with their reason, and a portfolio
- * (or {@code ALL}) that never bought anything is {@code EMPTY}. Their values stay unknown; nothing is estimated.
+ * <p>An entity that cannot be computed is not left to the calculator: a benchmark, an {@code ALL} over different
+ * base currencies or over a symbol recorded in several currencies, and a portfolio none of whose bought symbols has
+ * any close are {@code UNAVAILABLE} with their reason, and a portfolio (or {@code ALL}) that never bought anything is
+ * {@code EMPTY}. Their values stay unknown; nothing is estimated.
  */
 public class ComparisonService {
 
@@ -276,7 +279,39 @@ public class ComparisonService {
         }
         List<PortfolioTransaction> combined = new ArrayList<>();
         all.forEach(portfolio -> combined.addAll(transactionsOf(portfolio, transactionCache)));
+        List<String> severalCurrencies = severalCurrencyNotes(combined);
+        if (!severalCurrencies.isEmpty()) {
+            return Resolved.ready(new EntitySeries(ComparableRef.ALL, ALL_LABEL, null, null,
+                    AnalyticsStatus.UNAVAILABLE, severalCurrencies));
+        }
         return computed(ComparableRef.ALL, ALL_LABEL, currencies.iterator().next(), combined);
+    }
+
+    /**
+     * One note per symbol that the trade-like transactions record in more than one currency, symbols in alphabetical
+     * order. A symbol takes the currency of its first transaction, which in {@code ALL} would depend on the order of
+     * the portfolio ids, so {@code ALL} is not computed when any symbol has two. Symbols and currencies are compared
+     * upper-cased; a note spells the symbol as its first transaction does and lists the currencies sorted.
+     */
+    private static List<String> severalCurrencyNotes(List<PortfolioTransaction> transactions) {
+        Map<String, String> spelling = new HashMap<>();
+        Map<String, Set<String>> currenciesBySymbol = new TreeMap<>();
+        for (PortfolioTransaction t : transactions) {
+            if (PortfolioAnalyticsService.isTradeLike(t)) {
+                String key = t.symbol().toUpperCase(Locale.ROOT);
+                spelling.putIfAbsent(key, t.symbol());
+                currenciesBySymbol.computeIfAbsent(key, k -> new TreeSet<>())
+                        .add(t.currency().toUpperCase(Locale.ROOT));
+            }
+        }
+        List<String> notes = new ArrayList<>();
+        currenciesBySymbol.forEach((key, currencies) -> {
+            if (currencies.size() > 1) {
+                notes.add(spelling.get(key) + ": recorded in several currencies (" + String.join(", ", currencies)
+                        + "); no FX conversion");
+            }
+        });
+        return notes;
     }
 
     private List<PortfolioTransaction> transactionsOf(Portfolio portfolio,

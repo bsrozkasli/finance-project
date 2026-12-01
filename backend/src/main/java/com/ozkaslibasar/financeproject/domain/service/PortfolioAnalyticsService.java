@@ -301,16 +301,25 @@ public class PortfolioAnalyticsService {
                                                       List<PortfolioTransaction> transactions, String range) {
         Map<String, String> currencyBySymbol = new HashMap<>();
         for (PortfolioTransaction t : transactions) {
-            boolean tradeLike = t.action() == PortfolioTransactionAction.BUY
-                    || t.action() == PortfolioTransactionAction.SELL
-                    || t.action() == PortfolioTransactionAction.DIVIDEND;
-            if (tradeLike && t.symbol() != null && !t.symbol().isBlank()) {
+            if (isTradeLike(t)) {
                 currencyBySymbol.putIfAbsent(t.symbol(), t.currency());
             }
         }
         Map<String, PriceSeries> series = new HashMap<>();
         currencyBySymbol.forEach((symbol, currency) -> series.put(symbol, loader.series(symbol, currency, range)));
         return series;
+    }
+
+    /**
+     * A BUY, SELL or DIVIDEND with a symbol: the transactions whose currency labels the price series of their symbol.
+     * Shared with {@link ComparisonService}, whose {@code ALL} check must look at exactly the transactions that
+     * {@link #transactionSeries} reads.
+     */
+    static boolean isTradeLike(PortfolioTransaction t) {
+        boolean tradeLike = t.action() == PortfolioTransactionAction.BUY
+                || t.action() == PortfolioTransactionAction.SELL
+                || t.action() == PortfolioTransactionAction.DIVIDEND;
+        return tradeLike && t.symbol() != null && !t.symbol().isBlank();
     }
 
     /** The smallest supported range spanning {@code months} months; 5y when longer. */
