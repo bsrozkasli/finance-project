@@ -1,6 +1,7 @@
 package com.ozkaslibasar.financeproject.domain.service;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.ozkaslibasar.financeproject.domain.model.analytics.AnalyticsStatus;
 import com.ozkaslibasar.financeproject.domain.model.analytics.DailyReturnSeries;
@@ -493,6 +494,20 @@ class ComparisonCalculatorTest {
                 .containsEntry("bestDay", Side.B)
                 .containsEntry("worstDay", Side.NONE)
                 .containsEntry("positiveDayRatio", Side.NONE);
+    }
+
+    @Test
+    void metrics_better_cannotBeChangedThroughTheAccessor_andKeepsTheWireOrder() {
+        EntitySeries a = portfolio(1, "TRY", series(LONG_AGO, alt(20, "0.01", "-0.01")));
+        ComparisonMetricsResult result = metrics(a, a, ComparisonPeriod.M1, RF_TRY_ZERO);
+
+        assertThatThrownBy(() -> result.better().put("periodReturn", Side.A))
+                .isInstanceOf(UnsupportedOperationException.class);
+        assertThatThrownBy(() -> result.better().put("extra", Side.A))
+                .isInstanceOf(UnsupportedOperationException.class);
+        assertThatThrownBy(() -> result.better().clear()).isInstanceOf(UnsupportedOperationException.class);
+        assertThat(result.better().keySet()).containsExactly("periodReturn", "volatility", "sharpe", "maxDrawdown",
+                "beta", "bestDay", "worstDay", "positiveDayRatio");
     }
 
     @Test
