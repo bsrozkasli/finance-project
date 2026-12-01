@@ -466,6 +466,64 @@ class ComparisonServiceTest {
     }
 
     /**
+     * P1's newest close is 11-27 (D5), P2's 11-26 (D4). Only P2 ends before the shared anchor 11-27, so only P2 is
+     * noted, with both dates; its values stay as the windows give them (nothing in the 1D window, so null) and the
+     * status is the one it had without the note (PARTIAL). ALL holds AAA, which closes on the anchor, so it is not
+     * noted: its 1D return is (3200 - 3100) / 3100 = 0.032258 (AAA 1100, BBB 2100 held at its last close 210).
+     */
+    @Test
+    void anEntityWhosePricesEndBeforeTheAnchorIsNotedWithBothDates() {
+        portfolio(1L, "TRY");
+        portfolio(2L, "TRY");
+        buy(1L, "AAA", "10", "100", "2026-11-23");
+        buy(2L, "BBB", "10", "200", "2026-11-23");
+        history("AAA", "2026-11-23", "100", "2026-11-24", "100", "2026-11-25", "100", "2026-11-26", "100",
+                "2026-11-27", "110");
+        history("BBB", "2026-11-23", "200", "2026-11-24", "200", "2026-11-25", "200", "2026-11-26", "210");
+
+        ReturnsHeatmapResult result = service.heatmap("PORTFOLIO:1,PORTFOLIO:2,ALL", "1D");
+
+        assertCell(result.rows().get(0).values().get(0), "0.100000");
+        assertCell(result.rows().get(1).values().get(0), null);
+        assertCell(result.rows().get(2).values().get(0), "0.032258");
+        assertThat(result.notes()).containsExactly("PORTFOLIO:2: prices end on 2026-11-26, before the anchor 2026-11-27");
+        assertThat(result.status()).isEqualTo(AnalyticsStatus.PARTIAL);
+
+        ComparisonMetricsResult metrics = service.metrics("PORTFOLIO:1", "PORTFOLIO:2", "1M");
+
+        assertThat(metrics.notes()).contains("PORTFOLIO:2: prices end on 2026-11-26, before the anchor 2026-11-27");
+        assertThat(metrics.notes()).noneMatch(note -> note.startsWith("PORTFOLIO:1: prices end"));
+    }
+
+    /**
+     * The note compares an entity with the anchor of its request: P2 alone ends on its own anchor. Entities that are
+     * not computed never get it: the benchmark, and P3, none of whose symbols has any close, keep only their own notes.
+     */
+    @Test
+    void thePricesEndNoteFollowsTheRequestAnchorAndNeverTouchesEntitiesThatAreNotComputed() {
+        portfolio(1L, "TRY");
+        portfolio(2L, "TRY");
+        portfolio(3L, "TRY");
+        buy(1L, "AAA", "10", "100", "2026-11-23");
+        buy(2L, "BBB", "10", "200", "2026-11-23");
+        buy(3L, "CCC", "10", "50", "2026-11-23");
+        history("AAA", "2026-11-23", "100", "2026-11-26", "100", "2026-11-27", "110");
+        history("BBB", "2026-11-23", "200", "2026-11-25", "200", "2026-11-26", "210");
+        when(priceRefresh.getFreshHistory(eq("CCC"), eq("1d"), anyString())).thenReturn(List.of());
+
+        ReturnsHeatmapResult alone = service.heatmap("PORTFOLIO:2", "1D");
+
+        assertCell(alone.rows().get(0).values().get(0), "0.050000");
+        assertThat(alone.notes()).noneMatch(note -> note.contains("prices end"));
+
+        ReturnsHeatmapResult mixed = service.heatmap("PORTFOLIO:2,PORTFOLIO:3,BENCHMARK:BIST100,PORTFOLIO:1", "1D");
+
+        assertThat(mixed.notes()).contains("PORTFOLIO:2: prices end on 2026-11-26, before the anchor 2026-11-27",
+                "PORTFOLIO:3: CCC: no price history", BIST_NOTE);
+        assertThat(mixed.notes()).filteredOn(note -> note.contains("prices end")).hasSize(1);
+    }
+
+    /**
      * Review focus: a buy on Saturday 11-28 is after the last close (Friday 11-27) and does not move the anchor:
      * the 1D window still holds 11-27, where 10 AAA go from 100 to 110 (0.1). With a Saturday anchor it would be empty.
      */

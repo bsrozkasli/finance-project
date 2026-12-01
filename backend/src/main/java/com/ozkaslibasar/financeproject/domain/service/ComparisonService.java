@@ -43,7 +43,8 @@ import java.util.function.UnaryOperator;
  *
  * <p>One request shares one price loader (one provider fetch per symbol, at the range that covers the longest window
  * of the request) and one anchor date: the newest close among the symbols the requested portfolio entities ever
- * bought. Trade dates never move the anchor. Every distinct ref is computed once and reused in request order.
+ * bought. Trade dates never move the anchor. Every distinct ref is computed once and reused in request order. A
+ * computed entity whose own newest close is before the anchor keeps its values and carries a note with both dates.
  *
  * <p>An entity that cannot be computed is not left to the calculator: a benchmark, an {@code ALL} over different
  * base currencies or over a symbol recorded in several currencies, and a portfolio none of whose bought symbols has
@@ -236,14 +237,20 @@ public class ComparisonService {
                 continue;
             }
             Map<String, PriceSeries> series = seriesByRef.get(entity.ref());
-            if (newestClose(entity.transactions(), series) == null) {
+            LocalDate newest = newestClose(entity.transactions(), series);
+            if (newest == null) {
                 byRef.put(entity.ref(), unpriced(entity, series, now));
                 continue;
             }
             DailyReturnSeries returns =
                     analytics.dailyReturns(entity.currency(), entity.transactions(), series, from, now);
+            // The values stay: a market holiday leaves a gap that does not change a window return. The note only
+            // tells that this entity has nothing after its last close while others reach the anchor.
+            List<String> notes = newest.isBefore(anchor)
+                    ? List.of(entity.ref() + ": prices end on " + newest + ", before the anchor " + anchor)
+                    : List.of();
             byRef.put(entity.ref(),
-                    new EntitySeries(entity.ref(), entity.label(), entity.currency(), returns, null, List.of()));
+                    new EntitySeries(entity.ref(), entity.label(), entity.currency(), returns, null, notes));
         }
         // The calculator trusts the anchor. Without any close every computed entity is already fixed above and the
         // calculator never reads the anchor, so the date of the request stands in.
