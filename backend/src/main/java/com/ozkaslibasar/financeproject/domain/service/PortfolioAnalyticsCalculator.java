@@ -59,7 +59,11 @@ public class PortfolioAnalyticsCalculator {
         return returnSeries.monthlyReturns(baseCurrency, transactions, series, months, now);
     }
 
-    /** Daily time-weighted returns on the valuation dates after {@code from}, computed as {@code monthlyReturns} does. */
+    /**
+     * Daily time-weighted returns on the valuation dates after {@code from}, computed as {@code monthlyReturns} does.
+     * The series {@code asOf} is the newest observation of a base-currency priced symbol, or null; unlike the monthly
+     * result it never falls back to {@code now}, which is therefore not used.
+     */
     public DailyReturnSeries dailyReturns(String baseCurrency, List<PortfolioTransaction> transactions,
                                           Map<String, PriceSeries> series, LocalDate from, Instant now) {
         return returnSeries.dailyReturns(baseCurrency, transactions, series, from, now);

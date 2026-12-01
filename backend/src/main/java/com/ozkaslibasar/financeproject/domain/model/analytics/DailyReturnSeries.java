@@ -13,7 +13,10 @@ import java.util.TreeMap;
  * day or on the previous valuation date; a {@code null} value means the return is undefined that day. Dates on which
  * nothing was held then or before have no entry. {@code heldEver} is false when nothing was ever bought, and
  * {@code firstHeldDate} is then null; otherwise it is the first date anything was held, whatever the requested start.
- * {@code notes} explain unpriced or close-less holdings on the returned dates.
+ * {@code asOf} is the newest last observation among the held symbols priced in the base currency, and {@code null}
+ * when there is none (nothing was ever held, or no held symbol has a base-currency close): the series then carries
+ * no observation time and never the request time. {@code notes} explain unpriced or close-less holdings on the
+ * returned dates.
  */
 public record DailyReturnSeries(
         boolean heldEver,

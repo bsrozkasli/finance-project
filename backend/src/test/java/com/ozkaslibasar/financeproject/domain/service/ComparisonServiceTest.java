@@ -483,6 +483,41 @@ class ComparisonServiceTest {
         assertThat(result.status()).isEqualTo(AnalyticsStatus.AVAILABLE);
     }
 
+    // ------------------------------------------------------------------ asOf
+
+    /**
+     * P1 buys AAA recorded in USD, so against its TRY base it has closes but no priced observation; P2 buys BBB in
+     * TRY, observed on 11-27 21:00Z. The newest observation of the answer is P2's, not the clock reading of the
+     * request (11-30 12:00Z), which an entity without a priced observation must not stand in for.
+     */
+    @Test
+    void asOfIgnoresAnEntityWhoseSymbolsAreAllInAnotherCurrencyThanItsBase() {
+        portfolio(1L, "TRY");
+        portfolio(2L, "TRY");
+        trade(1L, PortfolioTransactionAction.BUY, "AAA", "10", "100", "USD", "2026-11-20");
+        buy(2L, "BBB", "10", "200", "2026-11-20");
+        history("AAA", "2026-11-20", "100", "2026-11-26", "100", "2026-11-27", "110");
+        history("BBB", "2026-11-20", "200", "2026-11-26", "200", "2026-11-27", "210");
+
+        ReturnsHeatmapResult result = service.heatmap("PORTFOLIO:1,PORTFOLIO:2", "1D");
+
+        assertThat(result.asOf()).isEqualTo(OBSERVED);
+        assertCell(result.rows().get(0).values().get(0), null);
+        assertCell(result.rows().get(1).values().get(0), "0.050000");
+    }
+
+    @Test
+    void asOfIsTheRequestTimeWhenNoComputedEntityHasAPricedObservation() {
+        portfolio(1L, "TRY");
+        trade(1L, PortfolioTransactionAction.BUY, "AAA", "10", "100", "USD", "2026-11-20");
+        history("AAA", "2026-11-20", "100", "2026-11-26", "100", "2026-11-27", "110");
+
+        ReturnsHeatmapResult result = service.heatmap("PORTFOLIO:1", "1D");
+
+        assertThat(result.asOf()).isEqualTo(NOW);
+        assertCell(result.rows().get(0).values().get(0), null);
+    }
+
     // ------------------------------------------------------------- price loads
 
     @Test

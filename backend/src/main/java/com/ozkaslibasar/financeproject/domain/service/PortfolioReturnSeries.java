@@ -126,7 +126,9 @@ final class PortfolioReturnSeries {
         Objects.requireNonNull(from, "from must not be null");
         List<PortfolioTransaction> active = active(transactions);
         Set<String> heldEver = heldSymbols(active);
-        Instant asOf = asOf(heldEver, series, base, now);
+        // The comparison answer takes the newest of these across entities, so an entity without a priced
+        // observation must not stand in for one with the request time: its asOf stays null.
+        Instant asOf = observedAsOf(heldEver, series, base);
         if (heldEver.isEmpty()) {
             return new DailyReturnSeries(false, null, new TreeMap<>(), asOf, List.of());
         }
@@ -390,7 +392,14 @@ final class PortfolioReturnSeries {
         return symbol + ": currency " + s.currency() + " differs from base " + base + "; no FX conversion";
     }
 
+    /** The newest last observation of the held symbols priced in the base currency, else the request time. */
     private static Instant asOf(Set<String> heldEver, Map<String, PriceSeries> series, String base, Instant now) {
+        Instant observed = observedAsOf(heldEver, series, base);
+        return observed != null ? observed : now;
+    }
+
+    /** The newest last observation of the held symbols priced in the base currency; null when there is none. */
+    private static Instant observedAsOf(Set<String> heldEver, Map<String, PriceSeries> series, String base) {
         Instant newest = null;
         for (String symbol : heldEver) {
             PriceSeries s = series.get(symbol);
@@ -399,6 +408,6 @@ final class PortfolioReturnSeries {
                 newest = s.lastObservedAt();
             }
         }
-        return newest != null ? newest : now;
+        return newest;
     }
 }

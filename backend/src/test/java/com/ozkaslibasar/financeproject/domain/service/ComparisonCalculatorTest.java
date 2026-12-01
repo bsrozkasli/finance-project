@@ -709,6 +709,22 @@ class ComparisonCalculatorTest {
         assertThat(metrics(older, bist(), ComparisonPeriod.M1, RF_TRY_ZERO).asOf()).isEqualTo(AS_OF);
     }
 
+    @Test
+    void metrics_asOf_skipsAnEntityWithoutAnObservation_andFallsBackToTheClockWhenNoneHasOne() {
+        List<BigDecimal> returns = alt(20, "0.01", "-0.01");
+        EntitySeries unobserved = portfolio(1, "TRY", series(LONG_AGO, returns, null, List.of()));
+        EntitySeries observed = portfolio(2, "TRY", series(LONG_AGO, returns, AS_OF, List.of()));
+
+        assertThat(metrics(unobserved, observed, ComparisonPeriod.M1, RF_TRY_ZERO).asOf()).isEqualTo(AS_OF);
+        assertThat(metrics(observed, unobserved, ComparisonPeriod.M1, RF_TRY_ZERO).asOf()).isEqualTo(AS_OF);
+        assertThat(metrics(unobserved, unobserved, ComparisonPeriod.M1, RF_TRY_ZERO).asOf()).isEqualTo(NOW);
+        assertThat(calculator.correlation(List.of(unobserved, observed), ANCHOR, NOW).asOf()).isEqualTo(AS_OF);
+        assertThat(calculator.riskReturn(List.of(unobserved), ComparisonPeriod.M1, ANCHOR, NOW).asOf())
+                .isEqualTo(NOW);
+        assertThat(calculator.heatmap(List.of(unobserved, observed), List.of(ReturnWindow.D1), ANCHOR, NOW).asOf())
+                .isEqualTo(AS_OF);
+    }
+
     // ---------------------------------------------------------------- correlation matrix
 
     @Test

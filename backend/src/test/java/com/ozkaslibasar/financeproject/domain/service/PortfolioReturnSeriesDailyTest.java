@@ -192,7 +192,7 @@ class PortfolioReturnSeriesDailyTest {
         assertThat(emptySeries.returns().keySet()).containsExactly(D1, D2);
         assertThat(emptySeries.returns().values()).containsOnlyNulls();
         assertThat(emptySeries.notes()).containsExactly("HS1: no price history");
-        assertThat(emptySeries.asOf()).isEqualTo(NOW);
+        assertThat(emptySeries.asOf()).isNull();
 
         DailyReturnSeries missingSeries = daily(List.of(buy("HS1", "10", "100", D1)), Map.of(), D0);
         assertThat(missingSeries.firstHeldDate()).isEqualTo(D1);
@@ -220,7 +220,22 @@ class PortfolioReturnSeriesDailyTest {
         assertThat(result.returns().keySet()).containsExactly(D1, D2);
         assertThat(result.returns().values()).containsOnlyNulls();
         assertThat(result.notes()).containsExactly("HS1: currency USD differs from base TRY; no FX conversion");
-        assertThat(result.asOf()).isEqualTo(NOW);
+        // Every bought symbol has closes, but none in the base currency: there is no priced observation, so the
+        // series is not as fresh as the clock.
+        assertThat(result.asOf()).isNull();
+    }
+
+    @Test
+    void aForeignCurrencySeriesNeverMakesTheAsOfFresher() {
+        // HS1 (base currency) was last observed on OBSERVED; HS2 (USD) was observed later but is not priced.
+        Instant later = Instant.parse("2026-10-30T11:00:00Z");
+        PriceSeries foreign = new PriceSeries("HS2", "USD", new TreeMap<>(Map.of(D1, bd("50"), D2, bd("55"))), later);
+
+        DailyReturnSeries result = daily(
+                List.of(buy("HS1", "10", "100", D1), buy("HS2", "5", "50", D1)),
+                Map.of("HS1", tryClosesD1toD3("HS1", "100", "110", "99"), "HS2", foreign), D0);
+
+        assertThat(result.asOf()).isEqualTo(OBSERVED);
     }
 
     @Test
@@ -265,7 +280,7 @@ class PortfolioReturnSeriesDailyTest {
         assertThat(result.firstHeldDate()).isNull();
         assertThat(result.returns()).isEmpty();
         assertThat(result.notes()).isEmpty();
-        assertThat(result.asOf()).isEqualTo(NOW);
+        assertThat(result.asOf()).isNull();
     }
 
     @Test
@@ -291,6 +306,6 @@ class PortfolioReturnSeriesDailyTest {
         assertThat(result.heldEver()).isFalse();
         assertThat(result.firstHeldDate()).isNull();
         assertThat(result.returns()).isEmpty();
-        assertThat(result.asOf()).isEqualTo(NOW);
+        assertThat(result.asOf()).isNull();
     }
 }
