@@ -1,0 +1,10 @@
+{
+  "status": "AVAILABLE",
+  "asOf": "2026-11-27T21:00:00Z",
+  "currency": "TRY",
+  "notes": ["test note"],
+  "points": [
+    {"ref": "PORTFOLIO:1", "label": "Main", "volatility": 0.1842, "periodReturn": 0.2134},
+    {"ref": "ALL", "label": "Toplam portföy", "volatility": 0.1967, "periodReturn": 0.1862}
+  ]
+}

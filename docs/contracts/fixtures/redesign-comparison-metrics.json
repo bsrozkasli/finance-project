@@ -1,0 +1,43 @@
+{
+  "status": "AVAILABLE",
+  "asOf": "2026-11-27T21:00:00Z",
+  "currency": "TRY",
+  "notes": ["test note"],
+  "riskFreeRate": 0.35,
+  "riskFreeSource": "test configuration",
+  "correlation": 0.8123,
+  "a": {
+    "ref": "PORTFOLIO:1",
+    "label": "Main",
+    "periodReturn": 0.2134,
+    "volatility": 0.1842,
+    "sharpe": 1.2318,
+    "maxDrawdown": -0.1127,
+    "beta": 0.9421,
+    "bestDay": 0.0412,
+    "worstDay": -0.0386,
+    "positiveDayRatio": 0.5438
+  },
+  "b": {
+    "ref": "PORTFOLIO:2",
+    "label": "Growth",
+    "periodReturn": 0.1562,
+    "volatility": 0.2275,
+    "sharpe": 0.6873,
+    "maxDrawdown": -0.1743,
+    "beta": 1.1086,
+    "bestDay": 0.0529,
+    "worstDay": -0.0471,
+    "positiveDayRatio": 0.5176
+  },
+  "better": {
+    "periodReturn": "A",
+    "volatility": "A",
+    "sharpe": "A",
+    "maxDrawdown": "A",
+    "beta": "NONE",
+    "bestDay": "B",
+    "worstDay": "A",
+    "positiveDayRatio": "A"
+  }
+}

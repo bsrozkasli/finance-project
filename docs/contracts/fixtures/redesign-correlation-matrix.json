@@ -1,0 +1,12 @@
+{
+  "status": "AVAILABLE",
+  "asOf": "2026-11-27T21:00:00Z",
+  "currency": "TRY",
+  "notes": ["test note"],
+  "labels": ["Main", "Growth", "Toplam portföy"],
+  "matrix": [
+    [1, 0.8123, 0.9347],
+    [0.8123, 1, 0.8861],
+    [0.9347, 0.8861, 1]
+  ]
+}
